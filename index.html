@@ -83,6 +83,7 @@ textarea,input,select{font-family:inherit}
 .confirm{border:2px solid var(--red);border-radius:12px;padding:12px;margin-top:12px;font-size:14px}
 .center{text-align:center}
 .empty{color:var(--sub);text-align:center;padding:40px 0}
+.newsrow{display:flex;justify-content:space-between;gap:10px;width:100%;padding:11px 0;background:none;border:none;border-top:1px solid var(--line,#5a414e);color:#fff;font:inherit;font-size:15px;text-align:left;cursor:pointer}.newsrow b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.newsrow span{flex:none;color:var(--sub);font-size:12px}
 .footlink{display:block;margin:26px auto 0;color:var(--sub);background:none;border:none;font-size:13px;text-decoration:underline;cursor:pointer;font-family:inherit}
 /* lock */
 #lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
@@ -115,9 +116,11 @@ textarea,input,select{font-family:inherit}
 "use strict";
 /* ================= 設定 ================= */
 const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
-const APP_VERSION="2026-12-18-2";      // 更新したら sw.js の VERSION もそろえる
+const APP_VERSION="2026-12-18-3";      // 更新したら sw.js の VERSION もそろえる
 const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
 const PBKDF2_ITER=310000;
+const RELAY_URL="https://script.google.com/macros/s/AKfycbwCmJwuy4q2mLlY-zBnwarV2iA0xN3-4UJYSWHtBm_6YuXNl0BtMv1MvIrR7pjPxaSo/exec"; // フォームと同じ送り先（鍵ではない）
+const SYNC_MS=3*60*1000;             // 開いている間、フォームの新着を見に行く間隔
 
 /* ================= 小道具 ================= */
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -142,10 +145,14 @@ async function wrapDataKey(wrapKey){const raw=await crypto.subtle.exportKey("raw
 async function unwrapDataKey(wrapKey,o){const raw=await aesDec(wrapKey,o);return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},true,["encrypt","decrypt"]);}
 function loadMeta(){try{return JSON.parse(localStorage.getItem(STORE_META)||"null")}catch(e){return null}}
 function saveMeta(){localStorage.setItem(STORE_META,JSON.stringify(META))}
-async function persist(){
-  if(!DATA_KEY||!STATE)return;
-  const o=await aesEnc(DATA_KEY,enc.encode(JSON.stringify(STATE)));
-  localStorage.setItem(STORE_DATA,JSON.stringify(o));
+// 保存は頼まれた順に1つずつ行う（あとの保存が前の内容で上書きされないように）
+let saving=Promise.resolve();
+function persist(){
+  if(!DATA_KEY||!STATE)return Promise.resolve();
+  const k=DATA_KEY,bytes=enc.encode(JSON.stringify(STATE));
+  const p=saving.then(async()=>localStorage.setItem(STORE_DATA,JSON.stringify(await aesEnc(k,bytes))));
+  saving=p.catch(()=>{});
+  return p;
 }
 async function loadState(){
   const raw=localStorage.getItem(STORE_DATA);
@@ -158,7 +165,7 @@ const BACKUP_APP="jam-memberlist";
 async function passOk(p){try{await unwrapDataKey(await passKey(p,unb64(META.pass.salt)),META.pass.wrapped);return true}catch(e){return false}}
 async function makeBackup(pass){
   const salt=crypto.getRandomValues(new Uint8Array(16));
-  const box=await aesEnc(await passKey(pass,salt),enc.encode(JSON.stringify(STATE)));
+  const box=await aesEnc(await passKey(pass,salt),enc.encode(JSON.stringify({...STATE,link:undefined})));
   return JSON.stringify({app:BACKUP_APP,v:1,createdAt:nowISO(),salt:b64(salt),...box});
 }
 async function openBackup(text,pass){
@@ -175,7 +182,7 @@ function cleanState(d){
   const members=d.members.map(x=>{const m=base(x);str(m,["no","name"]);return m;});
   const staff=(d.staff||[]).map(x=>{const s=base(x);str(s,["no","name","memberId","phone","insta","memo"]);s.car1=Object.assign({},s.car1);s.car2=Object.assign({},s.car2);return s;});
   const referrals=(d.referrals||[]).map(x=>{const r=base(x);str(r,["to","memberId"]);return r;});
-  return {members,staff,referrals};
+  return {members,staff,referrals,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
 }
 // 戻せたことを知らせる。back＝読み込む前には無かった会員のid
 function showRestored(d,back){
@@ -298,6 +305,7 @@ async function afterUnlock(fresh){
   lockEl.className="hidden";lockEl.innerHTML="";
   if(!stack.length) push("list",{});
   else rerenderAll();
+  syncForms();
 }
 function lockNow(){
   DATA_KEY=null;STATE=null;
@@ -308,7 +316,105 @@ function lockNow(){
 document.addEventListener("visibilitychange",()=>{
   if(document.hidden){hiddenAt=Date.now();}
   else if(DATA_KEY&&hiddenAt&&Date.now()-hiddenAt>AUTOLOCK_MS){lockNow();}
+  else syncForms();
 });
+
+/* ================= フォームの取り込み =================
+   受信係（GAS）が預かっている入会・一般のフォームを取り込む。
+   1 受け取る → 2 暗号化して保存 → 3 保存したものを読み戻して照合 → 4 一致した分だけ「反映済み」を返し、受信係が消す。
+   途中で止まったら受信係には残ったままなので、次に開いたときにやり直す。 */
+let syncing=false,syncNote="";
+const isRelayUrl=u=>/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u||"");
+const hex=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+const sha256=async s=>hex(await crypto.subtle.digest("SHA-256",enc.encode(s)));
+async function relay(action,extra){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),60000);
+  try{
+    const res=await fetch(META.relayUrl,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({action,key:STATE.link.key,...extra}),signal:c.signal});
+    const j=await res.json();
+    if(!j.ok)throw new Error(j.error==="unauthorized"?"このアプリの照合番号が、まだ受信係に登録されていません":"受信係から取り込めませんでした");
+    return j;
+  }catch(e){
+    if(e.name==="AbortError"||e instanceof TypeError)throw new Error("受信係につながりませんでした。次に開いたときにやり直します");
+    throw e;
+  }finally{clearTimeout(t);}
+}
+// 届いた内容を会員の形に直す
+function memberFromForm(it){
+  const b=JSON.parse(it.body),personal=!/^(TEST-)?S-/.test(it.number),memo=[];
+  if(b.note)memo.push(b.note);
+  if(b.email)memo.push("メール："+b.email);
+  if(b.referrer)memo.push("紹介元："+b.referrer);
+  if(b.carName)memo.push("車名："+b.carName);
+  if(b.expiry)memo.push("車検満了日："+b.expiry);
+  const tel=b.shopPhone||b.phone||"",address=b.shopAddress||b.address||"";
+  if(b.phone&&b.phone!==tel)memo.push("代表者の電話："+b.phone);
+  if(b.address&&b.address!==address)memo.push("個人の住所："+b.address);
+  const line=(b.lineName||"").trim(),isId=b.form==="join"&&(/^@?[\w.\-]+$/.test(line)||safeHttp(line)); // 入会フォームの欄はLINEのIDを書くところ
+  const n=String(b.staffCount||"").normalize("NFKC").match(/\d+/);
+  return{no:it.number,name:(b.test?"【テスト】":"")+(b.shopName||b.name||b.representativeName||"（名前なし）"),rep:b.representativeName||"",kind:personal?"individual":"shop",
+    industry:normIndustry(b.industry),address,tel,lineName:isId?"":line,lineAcc:isId?line:"",insta:(b.instagram||"").replace(/^@/,""),hp:b.homepage||"",
+    payMethod:b.paymentMethod||"",payStatus:"未登録",regStatus:b.test?"テスト":"自動登録済み",rank:"",points:0,
+    declaredStaff:n?+n[0]:/自分だけ/.test(b.staffCount||"")?1:0,memo:memo.join("\n").slice(0,5000)};
+}
+// 1件を会員一覧に入れる。同じ番号の会員がもういるときは、空いている項目だけ埋め、違う内容はメモに残す
+const FORM_LABEL={name:"名前",rep:"代表者",industry:"業種",address:"住所",tel:"電話",lineName:"LINE表示名",lineAcc:"LINEアカウント",insta:"Instagram",hp:"ホームページ",payMethod:"決済方法",memo:"メモ"};
+function takeIn(it){
+  const f=memberFromForm(it),t=nowISO(),form=JSON.parse(it.body).form==="join"?"入会":"一般登録";
+  let m=STATE.members.find(x=>x.no===f.no);
+  if(m){
+    const diff=[];
+    for(const k in FORM_LABEL){if(!f[k]||f[k]===m[k])continue;if(!m[k])m[k]=f[k];else diff.push(FORM_LABEL[k]+"："+f[k]);}
+    if(!m.declaredStaff)m.declaredStaff=f.declaredStaff;
+    if(diff.length)m.memo=((m.memo?m.memo+"\n":"")+"【フォームの内容】\n"+diff.join("\n"));
+    m.updatedAt=t;
+  }else{m=Object.assign({id:uid(),createdAt:it.at||t,updatedAt:t},f);STATE.members.push(m);}
+  m.unseen={form,at:it.at||t};
+  STATE.intake.push({id:it.id,number:it.number,body:it.body,memberId:m.id,at:it.at||t});
+}
+// 保存した暗号データを開き直し、会員が入っていることを確かめて、中身の照合値を作る
+async function verifySaved(ids){
+  const d=await loadState(),out=[];
+  for(const id of ids){
+    const x=(d.intake||[]).find(y=>y.id===id);
+    const there=x&&(d.members.some(m=>m.id===x.memberId)||!STATE.members.some(m=>m.id===x.memberId)); // 後者＝本人がもう削除した会員
+    if(x&&x.body&&there)out.push({id,sha:await sha256(x.id+"\n"+x.number+"\n"+x.body)});
+  }
+  return out;
+}
+async function syncForms(byHand){
+  if(syncing||!DATA_KEY||!STATE||!STATE.link||!STATE.link.on||!isRelayUrl(META.relayUrl)||(document.hidden&&!byHand))return;
+  syncing=true;const S=STATE;let added=0;
+  const alive=()=>{if(STATE!==S||!DATA_KEY)throw new Error("stopped");}; // 途中でロックや読み込みがあったらやめる
+  try{
+    S.intake=S.intake||[];
+    for(let more=true,round=0;more&&round<20;round++){
+      const r=await relay("inbox.list");alive();
+      const good=r.items.filter(it=>it.id&&it.number&&it.body),known=it=>S.intake.find(x=>x.id===it.id);
+      const fresh=good.filter(it=>!known(it));
+      let redo=false;good.forEach(it=>{const x=known(it);if(x&&x.body!==it.body){x.body=it.body;redo=true;}}); // 前回「反映済み」が届かなかった分
+      if(redo&&!fresh.length){await persist();alive();}
+      if(fresh.length){
+        const before=JSON.stringify({m:S.members,i:S.intake});
+        try{fresh.forEach(takeIn);await persist();}
+        catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
+        added+=fresh.length;alive();
+      }
+      const checked=await verifySaved(r.items.map(x=>x.id));alive();
+      const ack=checked.length?await relay("inbox.ack",{items:checked}):{deleted:[]};alive();
+      S.intake.forEach(x=>{if(ack.deleted.includes(x.id))delete x.body;}); // 控えの番号だけ残し、二度目の取り込みを防ぐ
+      if(ack.deleted.length)await persist();
+      alive();
+      if(checked.length<r.items.length||ack.deleted.length<checked.length)throw new Error("一部の内容を確かめられませんでした。受信係に残してあります");
+      more=r.more;
+      if(!more){const left=S.intake.filter(x=>x.body&&!r.items.some(y=>y.id===x.id));if(left.length){left.forEach(x=>delete x.body);await persist();alive();}} // 受信係からはもう消えている
+      if(r.waiting)throw new Error("番号が付いていない申し込みが"+r.waiting+"件あります。受信係に残してあります");
+    }
+    syncNote="フォームの確認 "+new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})+(added?"・新着"+added+"件":"・新着なし");
+  }catch(e){if(STATE===S)syncNote=e.message==="stopped"?"":e.message;}
+  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);});}
+}
+setInterval(()=>syncForms(),SYNC_MS);
 
 /* ================= ダミーデータ（実データは使わない） ================= */
 function seed(){
@@ -483,6 +589,7 @@ SCREENS.list=scr=>{
       form:d=>push("staffForm",{memberId:d.id}),
       add:()=>push("memberEdit",{id:null}),
       settings:()=>push("settings",{}),
+      sync:async(d,b)=>{b.textContent="確認しています…";await syncForms(true);updateList(s);},
     });
     updateList(s);
   };
@@ -490,9 +597,11 @@ SCREENS.list=scr=>{
     <button class="btn small" data-a="add">＋会員追加</button></div>
     <input class="search" type="search" placeholder="店舗名・代表者で検索" autocomplete="off">
     <div class="legend"><span style="--c:var(--green)">登録：全部登録済</span><span style="--c:var(--red)">代表者のみ</span><span style="--c:var(--yellow)">人数が合わない</span><span style="--c:var(--gray)">未登録</span></div>
+    <div id="news"></div>
     <div id="cards"></div>
     <button class="footlink" data-a="settings">設定・バックアップ</button>`;
 };
+const jpDate=s=>{const d=new Date(s);return isNaN(d)?"":d.toLocaleString("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});};
 function updateList(scr){
   const box=scr.el.querySelector("#cards");if(!box||!STATE)return;
   const back=scr.params.back||new Set();scr.params.back=null; // 戻った会員は1回だけ光らせる
@@ -500,6 +609,10 @@ function updateList(scr){
   const all=STATE.members.slice().sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true}));
   const list=q?all.filter(m=>[m.name,m.rep,m.no].some(v=>String(v||"").toLowerCase().includes(q))):all;
   scr.el.querySelector("#cnt").textContent=all.length+"件";
+  const unseen=all.filter(m=>m.unseen).sort((a,b)=>a.unseen.at<b.unseen.at?1:-1);
+  scr.el.querySelector("#news").innerHTML=(unseen.length?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認 ${unseen.length}件</div>${unseen.map(m=>
+    `<button class="newsrow" data-a="open" data-id="${m.id}"><b>${esc(m.name)}</b><span>${esc(m.unseen.form)}・${esc(m.no)}・${esc(jpDate(m.unseen.at))}　›</span></button>`).join("")}</div>`:"")
+    +(STATE.link&&STATE.link.on?`<button class="footlink" style="margin:0 0 12px" data-a="sync">${esc(syncNote||"フォームの新着を確認する")}</button>`:"");
   if(!all.length){box.innerHTML='<div class="empty">まだ会員がいません</div>';return;}
   if(!list.length){box.innerHTML='<div class="empty">「'+esc(q)+'」に一致する会員はいません</div>';return;}
   box.innerHTML=list.map(m=>{
@@ -542,6 +655,7 @@ SCREENS.member=scr=>{
       form:()=>push("staffForm",{memberId:m.id}),
       staff:d=>push("staff",{id:d.id}),
       edit:()=>push("memberEdit",{id:m.id}),
+      seen:async()=>{delete m.unseen;await save();},
       del:()=>{s.params.confirmDel=true;render(s);},
       delNo:()=>{s.params.confirmDel=false;render(s);},
       delYes:async()=>{
@@ -576,6 +690,7 @@ SCREENS.member=scr=>{
       ${P.refErr?`<div class="err">${esc(P.refErr)}</div>`:""}
       <div class="btnrow"><button class="btn" type="submit">保存する</button><button class="btn del" type="button" data-a="refCancel">キャンセル</button></div></form>`;};
   return`<button class="back" data-a="back">← 一覧に戻る</button>
+  ${m.unseen?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認</div><div class="sub" style="line-height:1.6;margin-bottom:10px">${esc(m.unseen.form)}フォームから届きました（${esc(jpDate(m.unseen.at))}）</div><button class="btn" style="width:100%" data-a="seen">確認済みにする</button></div>`:""}
   <div class="card">
     <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal">${esc(m.name)}</div>
       <div class="meta">${esc(m.no)} ・ ${shop?"ショップ":"個人"}${m.rep?" ・ 代表 "+esc(m.rep):""}</div></div>
@@ -583,7 +698,7 @@ SCREENS.member=scr=>{
     ${b.length?`<div class="grid2">${b.join("")}</div>`:""}
     <div>
       ${drow("業種",m.industry)}${drow("住所",m.address)}
-      ${m.tel?drow("店舗電話",`<a href="tel:${esc(m.tel.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(m.tel)}</a>`,1):""}
+      ${m.tel?drow(shop?"店舗電話":"電話",`<a href="tel:${esc(m.tel.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(m.tel)}</a>`,1):""}
       ${drow("LINE表示名",m.lineName)}${drow("LINEアカウント",m.lineAcc)}${drow("Instagram",at(m.insta))}
       ${drow("決済方法",m.payMethod)}
       ${m.payStatus?drow("決済状況",`<span class="badge" style="--c:${payColor(m.payStatus)};font-size:12px">${esc(m.payStatus)}</span>`,1):""}
@@ -784,15 +899,20 @@ SCREENS.settings=scr=>{
         P.msg=await shareFile(await makeBackup(p));P.exp=false;render(s);},
       impDo:async()=>{const f=s.el.querySelector("#impf").files[0],p=s.el.querySelector("#xp").value;
         if(!f||!p){P.msg="ファイルとパスコードを入れてください";return render(s);}
-        try{const d=await openBackup(await f.text(),p);const had=new Set(STATE.members.map(m=>m.id));
+        try{const d=await openBackup(await f.text(),p);d.link=STATE.link;const had=new Set(STATE.members.map(m=>m.id));
           STATE=d;normalizeAll();await persist();P.imp=false;P.msg="";rerenderAll();showRestored(d,new Set(d.members.map(m=>m.id).filter(id=>!had.has(id))));}
         catch(e){P.msg=e.message||"読み込めませんでした";render(s);}},
       reseed:()=>{P.reseed=true;render(s);},
-      reseedYes:async()=>{STATE=seed();normalizeAll();await persist();P.reseed=false;P.msg="ダミーデータに戻しました";rerenderAll();},
+      reseedYes:async()=>{const link=STATE.link;STATE=seed();STATE.link=link;normalizeAll();await persist();P.reseed=false;P.msg="ダミーデータに戻しました";rerenderAll();},
       pass:async()=>{const a=s.el.querySelector("#np").value;if(!/^\d{6,12}$/.test(a)){P.msg="6〜12桁の数字にしてください";return render(s);}
         const salt=crypto.getRandomValues(new Uint8Array(16));META.pass={salt:b64(salt),wrapped:await wrapDataKey(await passKey(a,salt))};saveMeta();P.msg="パスコードを変えました";render(s);},
-      relay:()=>{META.relayUrl=s.el.querySelector("#relay").value.trim();saveMeta();P.msg="中継先を保存しました";render(s);},
+      linkNew:async()=>{STATE.link={key:b64(crypto.getRandomValues(new Uint8Array(32))),on:true};await persist();META.relayUrl=RELAY_URL;saveMeta();P.msg="準備できました。下の照合番号をコピーして、りひとぅんに送ってください";render(s);},
+      linkOn:async()=>{STATE.link.on=true;await persist();render(s);},
+      linkOff:async()=>{STATE.link.on=false;await persist();render(s);},
+      noCopy:async()=>{await copy(await sha256(STATE.link.key));P.msg="照合番号をコピーしました";render(s);},
+      syncNow:async(d,b)=>{b.textContent="確認しています…";await syncForms(true);render(s);},
     });
+    const no=s.el.querySelector("#appno");if(no)sha256(STATE.link.key).then(v=>{no.textContent=v;});
     faceIdAvailable().then(ok=>{const e=s.el.querySelector("#fidinfo");if(e&&!ok)e.textContent="この端末ではFace IDを使えません（ホーム画面に追加して開くと使える場合があります）";});
   };
   return`<button class="back" data-a="back">← 一覧に戻る</button>
@@ -818,10 +938,14 @@ SCREENS.settings=scr=>{
       <div class="btnrow"><button class="btn danger" data-a="impDo">読み込む</button><button class="btn del" data-a="boxNo">やめる</button></div>`
       :`<button class="btn del" style="width:100%;margin-top:10px" data-a="impShow">ファイルから読み込む</button>`}
   </div>
-  <div class="card"><div class="sec">Notion連携（準備中）</div>
-    <div class="sub" style="line-height:1.6;margin-bottom:10px">Notionの鍵はアプリに書かず、中継サーバー（GAS）に置きます。Notionへ送るのは会員番号・店名・業種・ランクなどの公開してよい項目だけで、名前・電話・自宅住所・ナンバーは送りません。</div>
-    <div class="f"><label>中継サーバーのURL</label><input id="relay" type="url" value="${esc(META.relayUrl||"")}" placeholder="https://script.google.com/macros/s/…/exec"></div>
-    <button class="btn" style="width:100%" data-a="relay">保存</button>
+  <div class="card"><div class="sec">フォームの取り込み</div>
+    <div class="sub" style="line-height:1.6;margin-bottom:10px">入会・一般のフォームの内容を、開いたときに受信係からこのiPhoneへ直接取り込みます。保存できたことを確かめてから、受信係の分を消します。</div>
+    ${STATE.link?`<div class="f"><label>このアプリの照合番号</label><div class="hint" id="appno" style="word-break:break-all;font-family:ui-monospace,monospace;color:#fff"></div>
+      <div class="hint">りひとぅんに送ってください。鍵ではないので、見られても取り込みはできません。</div></div>
+      <button class="btn" style="width:100%" data-a="noCopy">照合番号をコピー</button>
+      ${syncNote?`<div class="hint center" style="margin-top:10px">${esc(syncNote)}</div>`:""}
+      <div class="btnrow">${STATE.link.on?`<button class="btn" data-a="syncNow">今すぐ確認</button><button class="btn del" data-a="linkOff">止める</button>`:`<button class="btn" data-a="linkOn">再開する</button>`}</div>`
+      :`<button class="btn" style="width:100%" data-a="linkNew">取り込みの準備をする</button>`}
   </div>
   <div class="card"><div class="sec">テスト用</div>
     ${P.reseed?`<div class="confirm">今のデータを消してダミーデータに戻します。<div class="btnrow"><button class="btn danger" data-a="reseedYes">本当に戻す</button><button class="btn del" data-a="back">やめる</button></div></div>`
