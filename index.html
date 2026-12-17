@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="メンバーリスト">
+<meta name="theme-color" content="#2a1d24">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" type="image/png" href="icon-192.png">
+<title>メンバーリスト</title>
+
+<style>
+:root{
+  --bg:#2a1d24;--card:#37262e;--text:#fff;--sub:#c4aebb;--line:#5a414e;--cardline:#8f6b7e;
+  --accent:#d2364a;--input:#44303c;--green:#3d9970;--red:#d64545;--blue:#4a7fc1;--yellow:#c9a227;
+  --gray:#a8a8a8;--dgray:#8f8f8f;--silver:#b9b9b9;--bronze:#b87333;--orange:#e08a3c;--cyan:#4db6c9;--line-green:#06C755;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN",sans-serif;overflow:hidden;-webkit-text-size-adjust:100%}
+#stage{position:fixed;inset:0;overflow:hidden}
+.screen{position:absolute;inset:0;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--bg);
+  transition:transform 380ms cubic-bezier(.22,.8,.24,1);will-change:transform}
+.screen.noanim{transition:none}
+.screen.covered::after{content:"";position:absolute;inset:0;background:rgba(0,0,0,.18);pointer-events:none}
+.wrap{max-width:42rem;margin:0 auto;padding:calc(env(safe-area-inset-top) + 20px) 16px calc(env(safe-area-inset-bottom) + 40px)}
+h1{font-size:24px;margin:8px 0 2px;font-weight:800;letter-spacing:.02em}
+.sub{color:var(--sub);font-size:13px}
+.head{display:flex;align-items:flex-end;justify-content:space-between;gap:10px}
+.search{width:100%;margin:14px 0 10px;padding:12px 18px;border-radius:999px;border:2px solid var(--line);
+  background:var(--card);color:#fff;font-size:15px;outline:none}
+.search::placeholder{color:var(--sub)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11px;color:var(--sub);margin-bottom:12px}
+.legend span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;border:2px solid var(--c);margin-right:4px;vertical-align:-1px}
+.card{background:var(--card);border:2px solid var(--cardline);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+.card.tap{cursor:pointer}
+.row1{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.title{font-weight:800;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.meta{color:var(--sub);font-size:13px;margin-top:3px}
+.badges{display:flex;align-items:center;gap:6px;margin-top:10px;flex-wrap:wrap}
+.badge{display:inline-block;border:1.5px solid var(--c,#a8a8a8);border-radius:999px;padding:2px 10px;font-size:11px;font-weight:700;color:#fff;white-space:nowrap;background:transparent}
+.badge.white{--c:#fff}
+.pts{margin-left:auto;font-weight:700;font-size:14px}.pts small{color:var(--sub);font-weight:400;font-size:11px;margin-left:2px}
+.btnrow{display:flex;gap:8px;margin-top:12px}.btnrow>*{flex:1}
+.btn{display:flex;align-items:center;justify-content:center;gap:6px;border:2px solid var(--accent);border-radius:10px;background:transparent;
+  color:#fff;font-weight:700;font-size:15px;padding:11px 8px;text-decoration:none;cursor:pointer;font-family:inherit;min-height:46px}
+.btn.small{font-size:13px;padding:6px 12px;min-height:0;border-radius:999px;flex:none}
+.btn.green{border-color:var(--line-green)}
+.btn.insta{border:2px solid transparent;background:linear-gradient(var(--card),var(--card)) padding-box,linear-gradient(45deg,#f9ce34,#ee2a7b,#6228d7) border-box}
+.btn.del{border-color:var(--line);color:#b8636e}
+.btn.solid{background:#2a1d24;border:1px solid var(--line);font-size:13px;padding:6px 14px;min-height:0;flex:none;border-radius:8px}
+.btn.solid.redtxt{color:#e0505f}
+.btn.danger{border-color:var(--red);color:#fff;background:rgba(214,69,69,.15)}
+.btn[disabled]{opacity:.5}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0 6px}
+.back{color:var(--accent);font-weight:700;font-size:15px;background:none;border:none;padding:6px 0;margin:4px 0 14px;cursor:pointer;font-family:inherit}
+.drow{display:grid;grid-template-columns:110px 1fr;gap:10px;padding:11px 0;border-bottom:1px solid var(--line);font-size:15px;align-items:start}
+.drow:last-child{border-bottom:none}
+.drow .k{color:var(--sub);font-size:12.5px;padding-top:2px}
+.drow .v{word-break:break-all}
+.drow a{color:var(--accent)}
+.sec{font-weight:800;font-size:16px;margin:0 0 10px}.sec small{color:var(--sub);font-weight:400;font-size:12px;margin-left:6px}
+.item{border:2px solid var(--cardline);border-radius:12px;padding:10px 12px;margin-top:10px;display:flex;align-items:center;gap:8px;cursor:pointer}
+.item .grow{flex:1;min-width:0}.item .nm{font-weight:700}.item .mt{color:var(--sub);font-size:11.5px;margin-top:2px}
+.ref{border:2px solid var(--cardline);border-radius:12px;padding:10px 12px;margin-top:10px}
+textarea,input,select{font-family:inherit}
+.memo{width:100%;min-height:118px;background:var(--input);border:1px solid var(--line);border-radius:10px;color:#fff;padding:12px;font-size:15px;resize:vertical}
+.memo::placeholder,.f input::placeholder,.f textarea::placeholder{color:#9c8592}
+.f{margin-bottom:14px}.f label{display:block;color:var(--sub);font-size:12.5px;margin-bottom:5px}
+.f input,.f select,.f textarea{width:100%;background:var(--input);border:1px solid var(--line);border-radius:10px;color:#fff;padding:11px 12px;font-size:16px;outline:none}
+.f input:focus,.f textarea:focus,.f select:focus{border-color:var(--accent)}
+.hint{color:var(--sub);font-size:11.5px;margin-top:4px;line-height:1.5}
+.req{color:var(--accent);margin-left:4px}
+.err{color:#ff8a95;font-size:13px;margin:8px 0}
+.ok{color:#7fd1a8;font-size:13px;margin-left:10px}
+.confirm{border:2px solid var(--red);border-radius:12px;padding:12px;margin-top:12px;font-size:14px}
+.center{text-align:center}
+.empty{color:var(--sub);text-align:center;padding:40px 0}
+.footlink{display:block;margin:26px auto 0;color:var(--sub);background:none;border:none;font-size:13px;text-decoration:underline;cursor:pointer;font-family:inherit}
+/* lock */
+#lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
+#lock.hidden{display:none}
+.lockbox{width:100%;max-width:340px;text-align:center}
+.lockbox h2{font-size:20px;margin:0 0 6px}
+.pin{width:100%;text-align:center;letter-spacing:.5em;font-size:24px;padding:12px;margin:18px 0 12px;background:var(--input);border:1px solid var(--line);border-radius:12px;color:#fff;outline:none}
+.lockbox .btn{width:100%;margin-top:10px}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="lock"></div>
+<script>
+"use strict";
+/* ================= 設定 ================= */
+const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
+const APP_VERSION="2026-12-18-1";      // 更新したら sw.js の VERSION もそろえる
+const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
+const PBKDF2_ITER=310000;
+
+/* ================= 小道具 ================= */
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
+const nowISO=()=>new Date().toISOString();
+const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const enc=new TextEncoder(), dec=new TextDecoder();
+
+/* ================= 暗号（端末内保存はすべて暗号化） ================= */
+let DATA_KEY=null;     // 解除中だけメモリに持つ
+let STATE=null;        // {members,staff,referrals}
+let META=null;
+
+async function passKey(pass,salt){
+  const base=await crypto.subtle.importKey("raw",enc.encode(pass),"PBKDF2",false,["deriveKey"]);
+  return crypto.subtle.deriveKey({name:"PBKDF2",salt,iterations:PBKDF2_ITER,hash:"SHA-256"},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function aesEnc(key,bytes){const iv=crypto.getRandomValues(new Uint8Array(12));const ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},key,bytes);return{iv:b64(iv),ct:b64(ct)};}
+async function aesDec(key,o){return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:unb64(o.iv)},key,unb64(o.ct)));}
+async function wrapDataKey(wrapKey){const raw=await crypto.subtle.exportKey("raw",DATA_KEY);return aesEnc(wrapKey,raw);}
+async function unwrapDataKey(wrapKey,o){const raw=await aesDec(wrapKey,o);return crypto.subtle.importKey("raw",raw,{name:"AES-GCM"},true,["encrypt","decrypt"]);}
+function loadMeta(){try{return JSON.parse(localStorage.getItem(STORE_META)||"null")}catch(e){return null}}
+function saveMeta(){localStorage.setItem(STORE_META,JSON.stringify(META))}
+async function persist(){
+  if(!DATA_KEY||!STATE)return;
+  const o=await aesEnc(DATA_KEY,enc.encode(JSON.stringify(STATE)));
+  localStorage.setItem(STORE_DATA,JSON.stringify(o));
+}
+async function loadState(){
+  const raw=localStorage.getItem(STORE_DATA);
+  if(!raw)return null;
+  return JSON.parse(dec.decode(await aesDec(DATA_KEY,JSON.parse(raw))));
+}
+
+/* --- 書き出し・読み込み（暗号化したまま1つのファイルにする。開くにはパスコードが必要） --- */
+const BACKUP_APP="jam-memberlist";
+async function passOk(p){try{await unwrapDataKey(await passKey(p,unb64(META.pass.salt)),META.pass.wrapped);return true}catch(e){return false}}
+async function makeBackup(pass){
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const box=await aesEnc(await passKey(pass,salt),enc.encode(JSON.stringify(STATE)));
+  return JSON.stringify({app:BACKUP_APP,v:1,createdAt:nowISO(),salt:b64(salt),...box});
+}
+async function openBackup(text,pass){
+  let o;try{o=JSON.parse(text)}catch(e){throw new Error("このアプリのバックアップではありません")}
+  if(!o||o.app!==BACKUP_APP||o.v!==1||!o.salt||!o.iv||!o.ct)throw new Error("このアプリのバックアップではありません");
+  let d;try{d=JSON.parse(dec.decode(await aesDec(await passKey(pass,unb64(o.salt)),o)))}catch(e){throw new Error("パスコードが違うか、ファイルが壊れています")}
+  return cleanState(d);
+}
+// 足りない項目があっても画面が止まらないように形をそろえる
+function cleanState(d){
+  if(!d||!Array.isArray(d.members))throw new Error("中身の形式が違います");
+  const str=(o,ks)=>ks.forEach(k=>{o[k]=o[k]==null?"":String(o[k]);});
+  const base=o=>{o=Object.assign({},o);o.id=String(o.id||uid());o.createdAt=String(o.createdAt||nowISO());return o;};
+  const members=d.members.map(x=>{const m=base(x);str(m,["no","name"]);return m;});
+  const staff=(d.staff||[]).map(x=>{const s=base(x);str(s,["no","name","memberId","phone","insta","memo"]);s.car1=Object.assign({},s.car1);s.car2=Object.assign({},s.car2);return s;});
+  const referrals=(d.referrals||[]).map(x=>{const r=base(x);str(r,["to","memberId"]);return r;});
+  return {members,staff,referrals};
+}
+async function shareFile(text){
+  const name="memberlist-"+nowISO().slice(0,10)+".json",file=new File([text],name,{type:"application/json"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file]});return"書き出しました";}catch(e){if(e.name==="AbortError")return"書き出しをやめました";}
+  }
+  const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+  return"ファイルを保存しました";
+}
+
+/* --- Face ID（WebAuthn PRF。対応端末のみ） --- */
+async function faceIdAvailable(){
+  try{return !!(window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())}catch(e){return false}
+}
+async function registerFaceId(){
+  const prfSalt=crypto.getRandomValues(new Uint8Array(32));
+  const cred=await navigator.credentials.create({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    rp:{name:"メンバーリスト"},
+    user:{id:crypto.getRandomValues(new Uint8Array(16)),name:"jam-memberlist",displayName:"メンバーリスト"},
+    pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:"platform",userVerification:"required",residentKey:"preferred"},
+    extensions:{prf:{eval:{first:prfSalt}}}
+  }});
+  const ext=cred.getClientExtensionResults();
+  if(!ext.prf||ext.prf.enabled===false) throw new Error("この端末・ブラウザはFace IDでの暗号解除（PRF）に未対応です。パスコードで使ってください。");
+  let out=ext.prf.results&&ext.prf.results.first;
+  if(!out) out=await prfGet(b64(cred.rawId),b64(prfSalt)); // 作成時に値が返らない端末は取得し直す
+  const k=await crypto.subtle.importKey("raw",out,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+  META.prf={credId:b64(cred.rawId),salt:b64(prfSalt),wrapped:await wrapDataKey(k)};
+  saveMeta();
+}
+async function prfGet(credId,salt){
+  const a=await navigator.credentials.get({publicKey:{
+    challenge:crypto.getRandomValues(new Uint8Array(32)),
+    allowCredentials:[{type:"public-key",id:unb64(credId)}],
+    userVerification:"required",
+    extensions:{prf:{eval:{first:unb64(salt)}}}
+  }});
+  const r=a.getClientExtensionResults();
+  if(!r.prf||!r.prf.results||!r.prf.results.first) throw new Error("Face IDの結果を受け取れませんでした");
+  return r.prf.results.first;
+}
+async function unlockWithFaceId(){
+  const out=await prfGet(META.prf.credId,META.prf.salt);
+  const k=await crypto.subtle.importKey("raw",out,{name:"AES-GCM"},false,["encrypt","decrypt"]);
+  DATA_KEY=await unwrapDataKey(k,META.prf.wrapped);
+}
+
+/* ================= ロック画面 ================= */
+const lockEl=document.getElementById("lock");
+let hiddenAt=0;
+function showLockMsg(m){const e=document.getElementById("lockmsg");if(e)e.textContent=m||"";}
+async function bootLock(){
+  META=loadMeta();
+  if(!META){renderSetup();return;}
+  const fid=!!META.prf;
+  lockEl.className="";
+  lockEl.innerHTML=`<div class="lockbox">
+    <h2>メンバーリスト</h2><div class="sub">ロック中</div>
+    ${fid?`<button class="btn" id="fidbtn">Face IDで開く</button>`:""}
+    <input class="pin" id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="パスコード" maxlength="12">
+    <button class="btn" id="pinbtn">パスコードで開く</button>
+    <div class="err" id="lockmsg"></div></div>`;
+  const go=async()=>{
+    const p=document.getElementById("pin").value;
+    if(!p)return;
+    try{
+      const k=await passKey(p,unb64(META.pass.salt));
+      DATA_KEY=await unwrapDataKey(k,META.pass.wrapped);
+      await afterUnlock();
+    }catch(e){showLockMsg("パスコードが違います");document.getElementById("pin").value="";}
+  };
+  document.getElementById("pinbtn").onclick=go;
+  document.getElementById("pin").onkeydown=e=>{if(e.key==="Enter")go()};
+  if(fid){
+    const f=async()=>{try{await unlockWithFaceId();await afterUnlock();}catch(e){showLockMsg(e.message||"Face IDで開けませんでした")}};
+    document.getElementById("fidbtn").onclick=f;
+  }
+}
+function renderSetup(){
+  lockEl.className="";
+  lockEl.innerHTML=`<div class="lockbox">
+    <h2>はじめの設定</h2>
+    <div class="sub" style="line-height:1.6">このアプリのデータはこのiPhoneの中だけに、暗号化して保存します。<br>開くためのパスコード（6〜12桁の数字）を決めてください。</div>
+    <input class="pin" id="p1" type="password" inputmode="numeric" placeholder="パスコード" maxlength="12">
+    <input class="pin" id="p2" type="password" inputmode="numeric" placeholder="もう一度" maxlength="12" style="margin-top:0">
+    <button class="btn" id="setbtn">決定（ダミーデータで始める）</button>
+    <div class="err" id="lockmsg"></div>
+    <div class="hint">パスコードを忘れるとデータは戻せません。書き出したファイルもこのパスコードで開きます。</div></div>`;
+  document.getElementById("setbtn").onclick=async()=>{
+    const a=document.getElementById("p1").value,b=document.getElementById("p2").value;
+    if(!/^\d{6,12}$/.test(a))return showLockMsg("6〜12桁の数字にしてください");
+    if(a!==b)return showLockMsg("2回の入力が違います");
+    DATA_KEY=await crypto.subtle.generateKey({name:"AES-GCM",length:256},true,["encrypt","decrypt"]);
+    const salt=crypto.getRandomValues(new Uint8Array(16));
+    META={v:1,pass:{salt:b64(salt),wrapped:await wrapDataKey(await passKey(a,salt))},prf:null,relayUrl:""};
+    saveMeta();
+    STATE=seed();
+    await persist();
+    await afterUnlock(true);
+  };
+}
+async function afterUnlock(fresh){
+  if(!fresh){STATE=await loadState()||seed();}
+  normalizeAll();
+  await persist();
+  lockEl.className="hidden";lockEl.innerHTML="";
+  if(!stack.length) push("list",{});
+  else rerenderAll();
+}
+function lockNow(){
+  DATA_KEY=null;STATE=null;
+  stack.forEach(s=>s.el.remove());stack.length=0;
+  bootLock();
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){hiddenAt=Date.now();}
+  else if(DATA_KEY&&hiddenAt&&Date.now()-hiddenAt>AUTOLOCK_MS){lockNow();}
+});
+
+/* ================= ダミーデータ（実データは使わない） ================= */
+function seed(){
+  const t=nowISO();
+  const m=(o)=>Object.assign({id:uid(),no:"",name:"",rep:"",kind:"shop",industry:"",address:"",tel:"",lineName:"",lineAcc:"",insta:"",hp:"",
+    payMethod:"",payStatus:"",regStatus:"",rank:"",points:0,declaredStaff:0,memo:"",createdAt:t,updatedAt:t},o);
+  const members=[
+    m({no:"S-0096",name:"Sample Works. dummy",rep:"ダミー6三郎",industry:"職人・制作"}),
+    m({no:"S-0097",name:"Sample Hair. dummy",rep:"ダミー5花子",industry:"美容"}),
+    m({no:"S-0098",name:"Sample Cafe. dummy",rep:"ダミー4次郎",industry:"飲食"}),
+    m({no:"S-0099",name:"Sample Shop. dummy",rep:"ダミー1太郎",industry:"小売",address:"宮城県仙台市宮城野区原町1-1-1（ダミー）",tel:"022-000-0000",
+      lineName:"Sample Shop",lineAcc:"dummy_shop",insta:"dummy_shop",hp:"https://example.com/",
+      payMethod:"カード",payStatus:"登録済み",regStatus:"テスト",rank:"金",declaredStaff:3,memo:"試験用ダミー（車検の流れの確認）。確認後に削除してよいか本人に聞く"}),
+    m({no:"P-0097",name:"ダミー個人C",kind:"individual"}),
+    m({no:"P-0098",name:"ダミー個人B",kind:"individual"}),
+    m({no:"P-0099",name:"ダミー個人A",kind:"individual",industry:"サービス",payMethod:"口座（Pay2o）",payStatus:"登録済み",regStatus:"自動登録済み",points:120}),
+    m({no:"TEST-P-0001",name:"【テスト】一般配信テスト",kind:"individual",regStatus:"要確認"}),
+    m({no:"TEST-S-0001",name:"【テスト】入会配信テスト商店",rep:"テスト代表",industry:"職人・制作",address:"宮城県仙台市青葉区（ダミー）"}),
+  ];
+  const shop=members[3].id;
+  const car=o=>Object.assign({model:"",type:"",first:"",expiry:"",plate:"",vin:"",status:""},o);
+  const s=(o)=>Object.assign({id:uid(),memberId:shop,no:"",name:"",phone:"",address:"",lineName:"",lineId:"",insta:"",points:0,memo:"",
+    car1:car({}),car2:car({}),createdAt:t,updatedAt:t},o);
+  const staff=[
+    s({no:"S-0099-01",name:"ダミー1太郎（01）",phone:"090-0000-0001",address:"東京都千代田区丸の内1-9-1（ダミー）",lineId:"dummy1_taro",insta:"dummy1_taro",points:120,memo:"状態：在籍",
+      car1:car({model:"プリウス 白",type:"DUMMY-0000（ダミー）",first:"2018-04-01",expiry:"2027-02-10",plate:"仙台 300 あ 00-00（ダミー）",vin:"DUMMY-0000000（ダミー）",status:"依頼あり"}),
+      car2:car({model:"N-BOX 黒",first:"2021-06-01",expiry:"2027-06-30",plate:"宮城 580 い 11-11（ダミー）",vin:"DUMMY-1111111（ダミー）",status:"依頼あり"})}),
+    s({no:"S-0099-02",name:"ダミー2太郎（02）",insta:"dummy2_taro",points:80,memo:"状態：在籍",car1:car({model:"アクア 青",status:"未依頼"})}),
+    s({no:"S-0099-03",name:"ダミー3太郎（03）",insta:"dummy3_taro",points:50,memo:"状態：在籍",car1:car({model:"ハイエース 白",status:"依頼あり"})}),
+  ];
+  const referrals=[
+    {id:uid(),memberId:shop,to:"Sample Cafe.dummy",status:"契約",date:"",memo:"",createdAt:t,updatedAt:t},
+    {id:uid(),memberId:shop,to:"Sample Hair.dummy",status:"紹介済み",date:"",memo:"",createdAt:t,updatedAt:t},
+  ];
+  return {members,staff,referrals};
+}
+
+/* ================= 表示ルール ================= */
+const RANKS=["ゴールド","シルバー","ブロンズ"];
+function normRank(r){r=String(r||"").trim();
+  if(/金|ゴールド/i.test(r))return"ゴールド";if(/銀|シルバー/.test(r))return"シルバー";if(/銅|ブロンズ|コッパー/.test(r))return"ブロンズ";return"";}
+function normIndustry(s){return String(s||"").trim()==="職人・制作"?"制作":String(s||"").trim();}
+function normalizeAll(){STATE.members.forEach(m=>{m.rank=normRank(m.rank);m.industry=normIndustry(m.industry);});}
+function isShop(m){const n=m.no||"";if(/^(TEST-)?S-/i.test(n))return true;if(/^(TEST-)?P-/i.test(n))return false;return m.kind!=="individual";}
+const staffOf=id=>STATE.staff.filter(s=>s.memberId===id).sort((a,b)=>a.no.localeCompare(b.no,"ja",{numeric:true}));
+const refsOf=id=>STATE.referrals.filter(r=>r.memberId===id).sort((a,b)=>a.createdAt.localeCompare(b.createdAt));
+const findM=id=>STATE.members.find(m=>m.id===id);
+const findS=id=>STATE.staff.find(s=>s.id===id);
+function shakenCount(id){let n=0;staffOf(id).forEach(s=>{if(s.car1.status==="依頼あり")n++;if(s.car2.status==="依頼あり")n++;});return n;}
+function memberPoints(m){return isShop(m)?staffOf(m.id).reduce((a,s)=>a+(+s.points||0),0):(+m.points||0);}
+function payShort(p){p=p||"";if(/カード/.test(p))return"カード";if(/口座/.test(p))return"口座";if(/年/.test(p))return"年払い";return"支払い";}
+function payColor(s){s=s||"";if(/登録済/.test(s))return"var(--green)";if(/未払/.test(s))return"var(--red)";if(/退会/.test(s))return"var(--dgray)";return"var(--gray)";}
+function rankColor(r){return{"ゴールド":"var(--yellow)","シルバー":"var(--silver)","ブロンズ":"var(--bronze)"}[r]||"var(--gray)";}
+function regColor(s){s=s||"";if(/自動登録済/.test(s))return"var(--green)";if(/要確認/.test(s))return"var(--red)";if(/手動修正済/.test(s))return"var(--blue)";return"var(--gray)";}
+function completeColor(m){
+  if(!isShop(m))return regColor(m.regStatus);
+  const n=staffOf(m.id).length,d=+m.declaredStaff||0;
+  if(n===0)return"var(--gray)";if(d>0&&d===n)return"var(--green)";if(n===1)return"var(--red)";return"var(--yellow)";
+}
+function sortKey(m){const n=m.no||"";return(/^S-/i.test(n)?"0":/^P-/i.test(n)?"1":"2")+n;}
+const mapUrl=a=>"https://maps.apple.com/?q="+encodeURIComponent(a);
+function lineUrl(v){v=String(v||"").trim();if(/^https?:/i.test(v))return v;return v.startsWith("@")?"https://line.me/R/ti/p/"+encodeURIComponent(v):"https://line.me/R/ti/p/~"+encodeURIComponent(v);}
+function instaUrl(v){v=String(v||"").trim();if(/^https?:/i.test(v))return v;return"https://www.instagram.com/"+encodeURIComponent(v.replace(/^@/,""))+"/";}
+const safeHttp=v=>/^https?:\/\//i.test(String(v||"").trim());
+const at=v=>v?(/^https?:/i.test(v)?v:"@"+String(v).replace(/^@/,"")):"";
+function splitStatus(memo){const mm=String(memo||"").match(/^状態[:：]\s*(.+)$/m);return{status:mm?mm[1].trim():"",rest:String(memo||"").replace(/^状態[:：].*(\r?\n)?/m,"")};}
+const pin='<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>';
+const ppl='<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.6a3.5 3.5 0 010 6.8M18 14.8c2 .8 3.2 2.5 3.6 5.2"/></svg>';
+
+/* ================= 画面スタック・遷移 ================= */
+const stage=document.getElementById("stage");
+const stack=[];
+const W=()=>stage.clientWidth;
+function push(type,params){
+  const el=document.createElement("div");el.className="screen";
+  const scr={type,params:params||{},el};
+  if(stack.length){el.style.transform="translateX(100%)";}
+  stage.appendChild(el);
+  stack.push(scr);render(scr);
+  if(stack.length>1){
+    const prev=stack[stack.length-2];
+    el.getBoundingClientRect();
+    el.style.transform="translateX(0)";
+    prev.el.style.transform="translateX(-30%)";prev.el.classList.add("covered");
+  }
+  return scr;
+}
+function pop(n){
+  n=n||1;
+  if(stack.length<=1)return;
+  const top=stack.pop();
+  for(let i=1;i<n&&stack.length>1;i++){stack.pop().el.remove();}
+  const under=stack[stack.length-1];
+  render(under);
+  under.el.classList.remove("noanim");top.el.classList.remove("noanim");
+  top.el.style.transform="translateX(100%)";
+  under.el.style.transform="translateX(0)";under.el.classList.remove("covered");
+  setTimeout(()=>top.el.remove(),400);
+}
+function popTo(type){let n=0;for(let i=stack.length-1;i>0&&stack[i].type!==type;i--)n++;if(n)pop(n);}
+function rerenderAll(){stack.forEach(render);}
+function render(scr){
+  const st=scr.el.scrollTop;
+  const fn=SCREENS[scr.type];
+  if(scr.type==="list"&&scr.el.firstChild){updateList(scr);return;}
+  scr.el.innerHTML=`<div class="wrap">${fn(scr)}</div>`;
+  scr.el.scrollTop=st;
+  if(scr.after)scr.after(scr);
+}
+
+/* --- 右スワイプで戻る --- */
+let sw=null;
+stage.addEventListener("touchstart",e=>{
+  if(stack.length<2)return;
+  if(e.target.closest("input,textarea,select"))return;
+  const t=e.touches[0];sw={x:t.clientX,y:t.clientY,t:performance.now(),lock:null,dx:0};
+},{passive:true});
+stage.addEventListener("touchmove",e=>{
+  if(!sw)return;
+  const t=e.touches[0],dx=t.clientX-sw.x,dy=t.clientY-sw.y;
+  if(sw.lock===null){
+    if(Math.abs(dx)>10&&Math.abs(dx)>Math.abs(dy))sw.lock=dx>0?"h":"no";
+    else if(Math.abs(dy)>10)sw.lock="no";
+  }
+  if(sw.lock!=="h")return;
+  e.preventDefault();
+  sw.dx=Math.max(0,dx);
+  const top=stack[stack.length-1].el,under=stack[stack.length-2].el;
+  top.classList.add("noanim");under.classList.add("noanim");
+  top.style.transform=`translateX(${sw.dx}px)`;
+  under.style.transform=`translateX(${-30+30*sw.dx/W()}%)`;
+},{passive:false});
+stage.addEventListener("touchend",()=>{
+  if(!sw)return;const s=sw;sw=null;
+  if(s.lock!=="h")return;
+  const v=s.dx/Math.max(1,performance.now()-s.t);
+  const top=stack[stack.length-1].el,under=stack[stack.length-2].el;
+  top.classList.remove("noanim");under.classList.remove("noanim");
+  if(s.dx>W()*0.35||(v>0.45&&s.dx>30))pop();
+  else{top.style.transform="translateX(0)";under.style.transform="translateX(-30%)";}
+});
+
+/* ================= 共通の部品 ================= */
+function drow(k,v,raw){if(v===""||v==null)return"";return`<div class="drow"><div class="k">${esc(k)}</div><div class="v">${raw?v:esc(v)}</div></div>`;}
+function field(name,label,val,o){o=o||{};
+  const req=o.req?'<span class="req">※必須</span>':"";
+  let inp;
+  if(o.select)inp=`<select name="${name}">${o.select.map(([v,l])=>`<option value="${esc(v)}"${String(v)===String(val??"")?" selected":""}>${esc(l)}</option>`).join("")}</select>`;
+  else if(o.rows)inp=`<textarea name="${name}" rows="${o.rows}" maxlength="${o.max||5000}" placeholder="${esc(o.ph||"")}">${esc(val)}</textarea>`;
+  else inp=`<input name="${name}" type="${o.type||"text"}" value="${esc(val)}" maxlength="${o.max||200}" placeholder="${esc(o.ph||"")}"${o.mode?` inputmode="${o.mode}"`:""} autocomplete="off">`;
+  return`<div class="f"><label>${esc(label)}${req}</label>${inp}${o.hint?`<div class="hint">${o.hint}</div>`:""}</div>`;
+}
+const formData=f=>Object.fromEntries(new FormData(f).entries());
+function bind(scr,handlers){
+  scr.el.onclick=e=>{const b=e.target.closest("[data-a]");if(!b||!scr.el.contains(b))return;const h=handlers[b.dataset.a];if(h){e.preventDefault();h(b.dataset,b,e);}};
+  scr.el.onsubmit=e=>{e.preventDefault();const h=handlers["submit:"+e.target.dataset.f];if(h)h(formData(e.target),e.target);};
+}
+async function save(){await persist();rerenderAll();}
+
+/* ================= 画面 ================= */
+const SCREENS={};
+
+/* --- 1 一覧 --- */
+SCREENS.list=scr=>{
+  scr.after=s=>{
+    const q=s.el.querySelector(".search");
+    q.value=s.params.q||"";
+    q.oninput=()=>{s.params.q=q.value;updateList(s);};
+    bind(s,{
+      open:d=>push("member",{id:d.id}),
+      refs:d=>push("member",{id:d.id,scrollRefs:true}),
+      form:d=>push("staffForm",{memberId:d.id}),
+      add:()=>push("memberEdit",{id:null}),
+      settings:()=>push("settings",{}),
+    });
+    updateList(s);
+  };
+  return`<div class="head"><div><h1>メンバーリスト</h1><div class="sub" id="cnt"></div></div>
+    <button class="btn small" data-a="add">＋会員追加</button></div>
+    <input class="search" type="search" placeholder="店舗名・代表者で検索" autocomplete="off">
+    <div class="legend"><span style="--c:var(--green)">登録：全部登録済</span><span style="--c:var(--red)">代表者のみ</span><span style="--c:var(--yellow)">人数が合わない</span><span style="--c:var(--gray)">未登録</span></div>
+    <div id="cards"></div>
+    <button class="footlink" data-a="settings">設定・バックアップ</button>`;
+};
+function updateList(scr){
+  const box=scr.el.querySelector("#cards");if(!box||!STATE)return;
+  const q=(scr.params.q||"").trim().toLowerCase();
+  const all=STATE.members.slice().sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true}));
+  const list=q?all.filter(m=>[m.name,m.rep,m.no].some(v=>String(v||"").toLowerCase().includes(q))):all;
+  scr.el.querySelector("#cnt").textContent=all.length+"件";
+  if(!all.length){box.innerHTML='<div class="empty">まだ会員がいません</div>';return;}
+  if(!list.length){box.innerHTML='<div class="empty">「'+esc(q)+'」に一致する会員はいません</div>';return;}
+  box.innerHTML=list.map(m=>{
+    const shop=isShop(m),ind=m.industry||(shop?"ショップ":"個人");
+    const btns=[];
+    if(m.no==="S-0099")btns.push(`<button class="btn" data-a="form" data-id="${m.id}">フォーム</button>`);
+    if(m.address)btns.push(`<a class="btn" href="${mapUrl(m.address)}" target="_blank" rel="noopener">${pin} マップ</a>`);
+    if(shop&&refsOf(m.id).length)btns.push(`<button class="btn" data-a="refs" data-id="${m.id}">${ppl} 紹介</button>`);
+    return`<div class="card tap" data-a="open" data-id="${m.id}">
+      <div class="row1"><div class="title">${esc(m.name)}</div><span class="badge" style="--c:${shop?"var(--orange)":"var(--cyan)"}">${esc(ind)}</span></div>
+      <div class="meta">${esc(m.no)}${m.rep?" ・ 代表 "+esc(m.rep):""}</div>
+      <div class="badges">
+        <span class="badge" style="--c:${payColor(m.payStatus)}">${payShort(m.payMethod)}</span>
+        <span class="badge" style="--c:${rankColor(m.rank)}">ランク</span>
+        <span class="badge" style="--c:${completeColor(m)}">登録</span>
+        <span class="badge white">車検${shakenCount(m.id)}</span>
+        <span class="pts">${memberPoints(m)}<small>pt</small></span>
+      </div>
+      ${btns.length?`<div class="btnrow">${btns.join("")}</div>`:""}
+    </div>`;
+  }).join("");
+  // カード内のリンク・ボタンはカードを開かない
+  box.querySelectorAll(".card a").forEach(a=>a.addEventListener("click",e=>e.stopPropagation()));
+}
+
+/* --- 2/3 会員詳細 --- */
+SCREENS.member=scr=>{
+  const m=findM(scr.params.id);
+  if(!m)return`<button class="back" data-a="back">← 一覧に戻る</button><div class="empty">この会員は削除されました</div>`;
+  const P=scr.params,shop=isShop(m),staff=staffOf(m.id),refs=refsOf(m.id);
+  const b=[];
+  if(m.lineAcc)b.push(`<a class="btn green" href="${lineUrl(m.lineAcc)}" target="_blank" rel="noopener">LINE</a>`);
+  if(m.address)b.push(`<a class="btn" href="${mapUrl(m.address)}" target="_blank" rel="noopener">${pin} マップ</a>`);
+  if(m.no==="S-0099")b.push(`<button class="btn" data-a="form">フォーム</button>`);
+  if(m.insta)b.push(`<a class="btn insta" href="${instaUrl(m.insta)}" target="_blank" rel="noopener">Instagram</a>`);
+  const rank=m.rank||"準備中";
+  scr.after=s=>{
+    bind(s,{
+      back:()=>pop(),
+      form:()=>push("staffForm",{memberId:m.id}),
+      staff:d=>push("staff",{id:d.id}),
+      edit:()=>push("memberEdit",{id:m.id}),
+      del:()=>{s.params.confirmDel=true;render(s);},
+      delNo:()=>{s.params.confirmDel=false;render(s);},
+      delYes:async()=>{
+        const ids=new Set([m.id]);
+        STATE.staff=STATE.staff.filter(x=>!ids.has(x.memberId));
+        STATE.referrals=STATE.referrals.filter(x=>!ids.has(x.memberId));
+        STATE.members=STATE.members.filter(x=>x.id!==m.id);
+        await persist();pop(stack.length-1);
+      },
+      memo:async()=>{const v=s.el.querySelector("#memo").value.slice(0,5000);m.memo=v;m.updatedAt=nowISO();await persist();s.params.memoOk=true;render(s);setTimeout(()=>{s.params.memoOk=false;},0);},
+      refAdd:()=>{s.params.refEdit="new";render(s);},
+      refEdit:d=>{s.params.refEdit=d.id;render(s);},
+      refCancel:()=>{s.params.refEdit=null;s.params.refErr="";render(s);},
+      refDel:d=>{s.params.refDel=d.id;render(s);},
+      refDelNo:()=>{s.params.refDel=null;render(s);},
+      refDelYes:async d=>{STATE.referrals=STATE.referrals.filter(r=>r.id!==d.id);s.params.refDel=null;await save();},
+      "submit:ref":async v=>{
+        if(!v.to.trim()){s.params.refErr="紹介先を入れてください";return render(s);}
+        if(s.params.refEdit==="new")STATE.referrals.push({id:uid(),memberId:m.id,to:v.to.trim(),status:v.status,date:v.date,memo:v.memo,createdAt:nowISO(),updatedAt:nowISO()});
+        else Object.assign(STATE.referrals.find(r=>r.id===s.params.refEdit),{to:v.to.trim(),status:v.status,date:v.date,memo:v.memo,updatedAt:nowISO()});
+        s.params.refEdit=null;s.params.refErr="";await save();
+      },
+    });
+    if(P.scrollRefs){P.scrollRefs=false;setTimeout(()=>{const r=s.el.querySelector("#refs");if(r)s.el.scrollTo({top:r.offsetTop-12,behavior:"smooth"});},420);}
+  };
+  const REFST=["紹介済み","訪問済み","契約","断り"];
+  const refForm=r=>{r=r||{};const st=REFST.includes(r.status)?r.status:"紹介済み";
+    return`<form class="ref" data-f="ref">${field("to","紹介先",r.to,{req:1})}
+      ${field("status","状況",st,{select:REFST.map(x=>[x,x])})}
+      ${field("date","紹介日",r.date,{type:"date"})}
+      ${field("memo","メモ",r.memo,{rows:3})}
+      ${P.refErr?`<div class="err">${esc(P.refErr)}</div>`:""}
+      <div class="btnrow"><button class="btn" type="submit">保存する</button><button class="btn del" type="button" data-a="refCancel">キャンセル</button></div></form>`;};
+  return`<button class="back" data-a="back">← 一覧に戻る</button>
+  <div class="card">
+    <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal">${esc(m.name)}</div>
+      <div class="meta">${esc(m.no)} ・ ${shop?"ショップ":"個人"}${m.rep?" ・ 代表 "+esc(m.rep):""}</div></div>
+      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:6px"><span class="badge" style="--c:${rankColor(m.rank)};font-size:13px">${esc(rank)}</span><span class="badge" style="--c:${completeColor(m)}">登録</span></div></div>
+    ${b.length?`<div class="grid2">${b.join("")}</div>`:""}
+    <div>
+      ${drow("業種",m.industry)}${drow("住所",m.address)}
+      ${m.tel?drow("店舗電話",`<a href="tel:${esc(m.tel.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(m.tel)}</a>`,1):""}
+      ${drow("LINE表示名",m.lineName)}${drow("LINEアカウント",m.lineAcc)}${drow("Instagram",at(m.insta))}
+      ${drow("決済方法",m.payMethod)}
+      ${m.payStatus?drow("決済状況",`<span class="badge" style="--c:${payColor(m.payStatus)};font-size:12px">${esc(m.payStatus)}</span>`,1):""}
+      ${m.regStatus?drow("登録状態",`<span class="badge" style="--c:${regColor(m.regStatus)};font-size:12px">${esc(m.regStatus)}</span>`,1):""}
+      ${shop?drow("申告スタッフ数",(+m.declaredStaff?m.declaredStaff+"名（代表者を含む）":"未入力")):""}
+      ${shop?drow("登録スタッフ数",staff.length+"名"):""}
+      ${drow("ポイント",memberPoints(m)+" pt")}
+      ${m.hp?(safeHttp(m.hp)?drow("ホームページ",`<a href="${esc(m.hp)}" target="_blank" rel="noopener">${esc(m.hp)}</a>`,1):drow("ホームページ",m.hp)):""}
+    </div>
+  </div>
+  ${shop?`<div class="card"><div class="sec">スタッフ<small>${staff.length}名</small></div>
+    ${staff.length?staff.map(x=>`<div class="item" data-a="staff" data-id="${x.id}"><div class="grow"><div class="nm">${esc(x.name)}</div>
+      <div class="mt">${esc(x.no)} ・ 車検：${esc(x.car1.status||"未設定")}${x.car2.status?" ・ 車検2："+esc(x.car2.status):""}</div></div>
+      <div class="pts" style="margin:0">${+x.points||0}<small>pt</small></div><span style="color:var(--sub)">›</span></div>`).join(""):'<div class="sub">まだいません</div>'}
+  </div>
+  <div class="card" id="refs"><div class="row1"><div class="sec">紹介<small>${refs.length}件</small></div>${P.refEdit==="new"?"":'<button class="btn small" data-a="refAdd">＋紹介を追加</button>'}</div>
+    ${refs.map(r=>P.refEdit===r.id?refForm(r):`<div class="ref"><div class="row1"><div class="nm" style="font-weight:700">${esc(r.to)}</div><span class="badge" style="--c:var(--accent)">${esc(r.status||"紹介済み")}</span></div>
+      ${r.date?`<div class="meta">紹介日 ${esc(r.date)}</div>`:""}${r.memo?`<div class="meta" style="white-space:pre-wrap">${esc(r.memo)}</div>`:""}
+      ${P.refDel===r.id?`<div class="confirm">この紹介を削除しますか？<div class="btnrow"><button class="btn danger" data-a="refDelYes" data-id="${r.id}">本当に削除する</button><button class="btn del" data-a="refDelNo">やめる</button></div></div>`
+        :`<div style="display:flex;gap:8px;margin-top:8px"><button class="btn solid" data-a="refEdit" data-id="${r.id}">編集</button><button class="btn solid redtxt" data-a="refDel" data-id="${r.id}">削除</button></div>`}</div>`).join("")}
+    ${P.refEdit==="new"?refForm(null):""}
+    ${!refs.length&&P.refEdit!=="new"?'<div class="sub">まだありません</div>':""}
+  </div>`:""}
+  <div class="card"><div class="sec">メモ</div>
+    <textarea class="memo" id="memo" rows="5" maxlength="5000" placeholder="メモ">${esc(m.memo)}</textarea>
+    <div style="margin-top:12px;display:flex;align-items:center"><button class="btn" style="flex:none;padding:10px 20px" data-a="memo">メモを保存</button>${P.memoOk?'<span class="ok">保存しました</span>':""}</div>
+  </div>
+  ${P.confirmDel?`<div class="confirm">「${esc(m.name)}」を削除します。${shop?`スタッフ${staff.length}名・紹介${refs.length}件も削除されます。`:""}元に戻せません。
+     <div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
+   :`<div class="btnrow"><button class="btn" data-a="edit">編集する</button><button class="btn del" data-a="del">削除する</button></div>`}`;
+};
+
+/* --- 4 会員編集（追加も） --- */
+SCREENS.memberEdit=scr=>{
+  const m=scr.params.id?findM(scr.params.id):null;
+  const v=scr.params.draft||m||{kind:"shop",declaredStaff:0,points:0};
+  scr.after=s=>bind(s,{
+    cancel:()=>pop(),
+    "submit:m":async(d,f)=>{
+      s.params.draft=Object.assign({},v,d);
+      if(!d.no.trim()||!d.name.trim()){s.params.err="会員番号と名前は必須です";return render(s);}
+      if(STATE.members.some(x=>x!==m&&x.no.toUpperCase()===d.no.trim().toUpperCase())){s.params.err="会員番号 "+d.no.trim()+" はもう使われています";return render(s);}
+      const o={no:d.no.trim(),name:d.name.trim(),rep:d.rep,kind:d.kind,industry:normIndustry(d.industry),address:d.address,tel:d.tel,lineName:d.lineName,lineAcc:d.lineAcc,
+        insta:d.insta.replace(/^@/,""),hp:d.hp,payMethod:d.payMethod,payStatus:d.payStatus,regStatus:d.regStatus,declaredStaff:Math.max(0,parseInt(d.declaredStaff)||0),
+        rank:normRank(d.rank),points:parseInt(d.points)||0,memo:d.memo.slice(0,5000),updatedAt:nowISO()};
+      if(m)Object.assign(m,o);else STATE.members.push(Object.assign({id:uid(),createdAt:nowISO()},o));
+      await persist();pop();
+    },
+  });
+  return`<button class="back" data-a="cancel">← ${m?esc(m.name)+"に戻る":"一覧に戻る"}</button>
+  <h1 style="margin-bottom:14px">${m?"会員を編集":"会員を追加"}</h1>
+  <form data-f="m" class="card">
+    ${field("no","会員番号",v.no,{req:1,ph:"S-0012 / P-0012"})}
+    ${field("name","店舗名・屋号（個人は名前）",v.name,{req:1})}
+    ${field("rep","代表者",v.rep)}
+    ${field("kind","会員種別",v.kind,{select:[["shop","ショップ"],["individual","個人"]]})}
+    ${field("industry","業種",v.industry)}
+    ${field("address","住所（全部）",v.address)}
+    ${field("tel","店舗電話",v.tel,{type:"tel"})}
+    ${field("lineName","LINE表示名",v.lineName)}
+    ${field("lineAcc","LINEアカウント",v.lineAcc,{hint:"LINEのID（例：jam_shop）か、友だち追加のURL。IDはLINEの「ホーム→設定→プロフィール」で見られます。"})}
+    ${field("insta","Instagram",v.insta,{hint:"@なしのユーザーネーム（例：jam_shop）かURL"})}
+    ${field("hp","ホームページURL",v.hp,{type:"url"})}
+    ${field("payMethod","決済方法",v.payMethod)}
+    ${field("payStatus","決済状況",v.payStatus)}
+    ${field("regStatus","登録状態",v.regStatus,{hint:"自動登録済み＝緑／要確認＝赤／手動修正済み＝青／それ以外＝灰"})}
+    ${field("declaredStaff","申告スタッフ数（代表者を含む）",+v.declaredStaff?v.declaredStaff:"",{type:"number",mode:"numeric",hint:"登録スタッフ数と一致すると、一覧の「登録」が緑になります。"})}
+    ${field("rank","ランク",normRank(v.rank),{select:[["","なし"],...RANKS.map(r=>[r,r])]})}
+    ${field("points","ポイント",v.points||0,{type:"number",mode:"numeric",hint:"ショップは詳細でスタッフ全員の合計を表示します。"})}
+    ${field("memo","メモ",v.memo,{rows:4})}
+    ${scr.params.err?`<div class="err">${esc(scr.params.err)}</div>`:""}
+    <div class="btnrow"><button class="btn" type="submit">保存する</button><button class="btn del" type="button" data-a="cancel">キャンセル</button></div>
+  </form>`;
+};
+
+/* --- 5 スタッフ詳細 --- */
+SCREENS.staff=scr=>{
+  const s0=findS(scr.params.id);
+  if(!s0)return`<button class="back" data-a="back">← 戻る</button><div class="empty">このスタッフは削除されました</div>`;
+  const m=findM(s0.memberId)||{name:"ショップ"},P=scr.params,sp=splitStatus(s0.memo);
+  const b=[];
+  if(s0.lineId)b.push(`<a class="btn green" href="${lineUrl(s0.lineId)}" target="_blank" rel="noopener">LINE</a>`);
+  if(s0.address)b.push(`<a class="btn" href="${mapUrl(s0.address)}" target="_blank" rel="noopener">${pin} マップ</a>`);
+  if(s0.insta)b.push(`<a class="btn insta" href="${instaUrl(s0.insta)}" target="_blank" rel="noopener">Instagram</a>`);
+  const has=c=>Object.values(c).some(x=>x);
+  const c1=s0.car1,c2=s0.car2,two=has(c2);
+  const carCard=(t,c,withType)=>`<div class="card"><div class="sec">${t}</div>
+    ${drow("車種",c.model)}${withType?drow("型式",c.type):""}${drow("初年度登録",c.first)}${drow("車検満了日",c.expiry)}${drow("登録番号",c.plate)}${drow("車台番号",c.vin)}${drow("車検の状態",c.status)}</div>`;
+  scr.after=s=>bind(s,{
+    back:()=>pop(),
+    edit:()=>push("staffEdit",{id:s0.id}),
+    del:()=>{P.confirmDel=true;render(s);},
+    delNo:()=>{P.confirmDel=false;render(s);},
+    delYes:async()=>{STATE.staff=STATE.staff.filter(x=>x.id!==s0.id);await persist();pop();},
+    memo:async()=>{const v=s.el.querySelector("#memo").value;s0.memo=((sp.status?"状態："+sp.status+"\n":"")+v).slice(0,5000);s0.updatedAt=nowISO();await persist();P.memoOk=true;render(s);P.memoOk=false;},
+  });
+  return`<button class="back" data-a="back">← ${esc(m.name)}に戻る</button>
+  <div class="card">
+    <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal">${esc(s0.name)}</div>
+      <div class="meta">${esc(s0.no)} ・ ${esc(m.name)}のスタッフ</div></div>
+      ${sp.status?`<span class="badge" style="--c:${sp.status==="在籍"?"var(--green)":"var(--gray)"};font-size:13px">${esc(sp.status)}</span>`:""}</div>
+    ${b.length?`<div class="grid2">${b.join("")}</div>`:""}
+    ${s0.phone?drow("電話番号",`<a href="tel:${esc(s0.phone.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(s0.phone)}</a>`,1):""}
+    ${drow("住所",s0.address)}${drow("LINE ID",s0.lineId)}${drow("Instagram",at(s0.insta))}${drow("ポイント",(+s0.points||0)+" pt")}
+  </div>
+  ${has(c1)?carCard(two?"車両1":"車情報",c1,true):""}
+  ${two?carCard("車両2",c2,false):""}
+  <div class="card"><div class="sec">メモ</div>
+    <textarea class="memo" id="memo" rows="5" maxlength="5000" placeholder="連絡事項、車検の進み具合など">${esc(sp.rest)}</textarea>
+    <div style="margin-top:12px;display:flex;align-items:center"><button class="btn" style="flex:none;padding:10px 20px" data-a="memo">メモを保存</button>${P.memoOk?'<span class="ok">保存しました</span>':""}</div>
+  </div>
+  ${P.confirmDel?`<div class="confirm">「${esc(s0.name)}」を削除します。元に戻せません。
+     <div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
+   :`<div class="btnrow"><button class="btn" data-a="edit">編集する</button><button class="btn del" data-a="del">削除する</button></div>`}`;
+};
+
+/* --- 6 スタッフ編集 / 7 登録フォーム --- */
+const CARST=[["","未設定"],["未依頼","未依頼"],["依頼あり","依頼あり"],["完了","完了"]];
+function nextStaffNo(m){
+  let max=0;STATE.staff.filter(x=>x.memberId===m.id).forEach(x=>{const mm=String(x.no).match(/-(\d+)$/);if(mm&&x.no.startsWith(m.no+"-"))max=Math.max(max,+mm[1]);});
+  return m.no+"-"+String(max+1).padStart(2,"0");
+}
+function staffFormHtml(scr,v,isNew){
+  const c1=v.car1||{},c2=v.car2||{};
+  return`${isNew?"":field("no","スタッフ番号",v.no,{hint:"空欄なら自動で付けます"})}
+    ${field("name","名前（表示名）",v.name,{req:1})}
+    ${field("phone","電話番号",v.phone,{type:"tel"})}
+    ${field("address","住所（全部）",v.address)}
+    ${field("lineId","LINE ID",v.lineId,{hint:"LINEの「ホーム→設定→プロフィール→ID」"})}
+    ${field("insta","Instagram",v.insta,{req:1,hint:"@なしのユーザーネーム"})}
+    ${field("points","ポイント",v.points||0,{type:"number",mode:"numeric"})}
+    ${field("c1model","車種",c1.model)}${field("c1type","型式",c1.type)}${field("c1first","初年度登録（年-月）",c1.first,{ph:"2018-04"})}
+    ${field("c1expiry","車検満了日",c1.expiry,{type:"date"})}${field("c1plate","登録番号（ナンバー）",c1.plate)}${field("c1vin","車台番号",c1.vin)}
+    ${field("c1status","車検の状態",c1.status||"",{select:CARST})}
+    ${field("c2model","車種2",c2.model)}${field("c2first","初年度登録2",c2.first,{ph:"2021-06"})}${field("c2expiry","車検満了日2",c2.expiry,{type:"date"})}
+    ${field("c2plate","登録番号2",c2.plate)}${field("c2vin","車台番号2",c2.vin)}${field("c2status","車検の状態2",c2.status||"",{select:CARST})}
+    ${field("memo","メモ",v.memo,{rows:4,hint:"「状態：在籍」の行もここで直せます"})}
+    ${scr.params.err?`<div class="err">${esc(scr.params.err)}</div>`:""}`;
+}
+function staffFromForm(d){
+  return{name:d.name.trim(),phone:d.phone,address:d.address,lineId:d.lineId,insta:d.insta.replace(/^@/,"").trim(),points:parseInt(d.points)||0,memo:(d.memo||"").slice(0,5000),
+    car1:{model:d.c1model,type:d.c1type,first:d.c1first,expiry:d.c1expiry,plate:d.c1plate,vin:d.c1vin,status:d.c1status},
+    car2:{model:d.c2model,first:d.c2first,expiry:d.c2expiry,plate:d.c2plate,vin:d.c2vin,status:d.c2status},updatedAt:nowISO()};
+}
+SCREENS.staffEdit=scr=>{
+  const s0=findS(scr.params.id),m=findM(s0.memberId);
+  const v=scr.params.draft||s0;
+  scr.after=s=>bind(s,{
+    cancel:()=>pop(),
+    "submit:s":async d=>{
+      const o=staffFromForm(d);s.params.draft=Object.assign({},s0,o,{no:d.no});
+      if(!o.name||!o.insta){s.params.err="名前とInstagramは必須です";return render(s);}
+      let no=d.no.trim()||nextStaffNo(m);
+      if(STATE.staff.some(x=>x.id!==s0.id&&x.no===no)){s.params.err="スタッフ番号 "+no+" はもう使われています";return render(s);}
+      Object.assign(s0,o,{no});await persist();pop();
+    },
+  });
+  return`<button class="back" data-a="cancel">← ${esc(s0.name)}に戻る</button>
+  <h1>スタッフを編集</h1><div class="sub" style="margin-bottom:14px">所属ショップ：${esc(m.name)}（${esc(m.no)}）</div>
+  <form data-f="s" class="card">${staffFormHtml(scr,v,false)}
+    <div class="btnrow"><button class="btn" type="submit">保存する</button><button class="btn del" type="button" data-a="cancel">キャンセル</button></div></form>`;
+};
+SCREENS.staffForm=scr=>{
+  const m=findM(scr.params.memberId);
+  const v=scr.params.draft||{};
+  scr.after=s=>bind(s,{
+    cancel:()=>pop(),
+    "submit:s":async d=>{
+      const o=staffFromForm(d);s.params.draft=o;
+      if(!o.name||!o.insta){s.params.err="名前とInstagramは必須です";return render(s);}
+      const no=nextStaffNo(m);
+      if(STATE.staff.some(x=>x.no===no)){s.params.err="スタッフ番号 "+no+" が重なったため登録しませんでした";return render(s);}
+      STATE.staff.push(Object.assign({id:uid(),memberId:m.id,no,lineName:"",createdAt:nowISO()},o));
+      await persist();pop();
+    },
+  });
+  return`<button class="back" data-a="cancel">← ${esc(m.name)}に戻る</button>
+  <h1>スタッフ登録</h1><div class="sub" style="margin-bottom:14px">${esc(m.name)}（${esc(m.no)}）・番号は自動で付きます</div>
+  <form data-f="s" class="card">${staffFormHtml(scr,v,true)}
+    <div class="btnrow"><button class="btn" type="submit">登録する</button><button class="btn del" type="button" data-a="cancel">キャンセル</button></div></form>`;
+};
+
+/* --- 設定・バックアップ（Muse版にない追加画面） --- */
+SCREENS.settings=scr=>{
+  const P=scr.params;
+  scr.after=s=>{
+    bind(s,{
+      back:()=>pop(),
+      lock:()=>lockNow(),
+      fid:async()=>{try{await registerFaceId();P.msg="Face IDを登録しました";}catch(e){P.msg=e.message||"Face IDを登録できませんでした";}render(s);},
+      fidOff:()=>{META.prf=null;saveMeta();P.msg="Face IDをオフにしました";render(s);},
+      names:async()=>{await copy(namesText());P.msg="名前表をコピーしました。ロックしたメモに貼り付けてください。";render(s);},
+      expShow:()=>{P.exp=true;P.imp=false;P.msg="";render(s);},
+      impShow:()=>{P.imp=true;P.exp=false;P.msg="";render(s);},
+      boxNo:()=>{P.exp=P.imp=false;render(s);},
+      expDo:async()=>{const p=s.el.querySelector("#xp").value;
+        if(!await passOk(p)){P.msg="パスコードが違います";return render(s);}
+        P.msg=await shareFile(await makeBackup(p));P.exp=false;render(s);},
+      impDo:async()=>{const f=s.el.querySelector("#impf").files[0],p=s.el.querySelector("#xp").value;
+        if(!f||!p){P.msg="ファイルとパスコードを入れてください";return render(s);}
+        try{const d=await openBackup(await f.text(),p);STATE=d;normalizeAll();await persist();P.imp=false;P.msg="読み込みました（会員"+d.members.length+"件・スタッフ"+d.staff.length+"名）";rerenderAll();}
+        catch(e){P.msg=e.message||"読み込めませんでした";render(s);}},
+      reseed:()=>{P.reseed=true;render(s);},
+      reseedYes:async()=>{STATE=seed();normalizeAll();await persist();P.reseed=false;P.msg="ダミーデータに戻しました";rerenderAll();},
+      pass:async()=>{const a=s.el.querySelector("#np").value;if(!/^\d{6,12}$/.test(a)){P.msg="6〜12桁の数字にしてください";return render(s);}
+        const salt=crypto.getRandomValues(new Uint8Array(16));META.pass={salt:b64(salt),wrapped:await wrapDataKey(await passKey(a,salt))};saveMeta();P.msg="パスコードを変えました";render(s);},
+      relay:()=>{META.relayUrl=s.el.querySelector("#relay").value.trim();saveMeta();P.msg="中継先を保存しました";render(s);},
+    });
+    faceIdAvailable().then(ok=>{const e=s.el.querySelector("#fidinfo");if(e&&!ok)e.textContent="この端末ではFace IDを使えません（ホーム画面に追加して開くと使える場合があります）";});
+  };
+  return`<button class="back" data-a="back">← 一覧に戻る</button>
+  <h1 style="margin-bottom:14px">設定・バックアップ</h1>
+  ${P.msg?`<div class="card" style="border-color:var(--green)">${esc(P.msg)}</div>`:""}
+  <div class="card"><div class="sec">ロック</div>
+    <div class="sub" style="line-height:1.6;margin-bottom:10px">データはこのiPhoneの中に暗号化して保存しています。裏に回して1分たつと自動でロックします。</div>
+    ${META.prf?`<button class="btn" data-a="fidOff">Face IDをオフにする</button>`:`<button class="btn" data-a="fid">Face IDで開けるようにする</button>`}
+    <div class="hint" id="fidinfo"></div>
+    <div class="f" style="margin-top:14px"><label>新しいパスコード（6〜12桁）</label><input id="np" type="password" inputmode="numeric" maxlength="12"></div>
+    <button class="btn" data-a="pass">パスコードを変える</button>
+    <button class="btn" style="margin-top:10px;width:100%" data-a="lock">今すぐロック</button>
+  </div>
+  <div class="card"><div class="sec">バックアップ</div>
+    <div class="sub" style="line-height:1.6;margin-bottom:10px">名前などはiPhone内だけにあります。ときどき全データを書き出して、「ファイル」に保存してください。ファイルは暗号化されていて、パスコードがないと開けません。名前表は暗号化されないので、ロックしたメモにだけ貼ってください。</div>
+    <button class="btn" style="width:100%" data-a="names">名前表をコピー</button>
+    ${P.exp?`<div class="f" style="margin-top:14px"><label>今のパスコード</label><input id="xp" type="password" inputmode="numeric" maxlength="12" autocomplete="off"><div class="hint">読み込むときも、このパスコードが必要です。</div></div>
+      <div class="btnrow"><button class="btn" data-a="expDo">書き出す</button><button class="btn del" data-a="boxNo">やめる</button></div>`
+      :`<button class="btn" style="width:100%;margin-top:10px" data-a="expShow">全データをファイルに書き出す</button>`}
+    ${P.imp?`<div class="f" style="margin-top:14px"><label>書き出したファイル</label><input id="impf" type="file" accept=".json,application/json"></div>
+      <div class="f"><label>書き出したときのパスコード</label><input id="xp" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></div>
+      <div class="confirm">今のデータはすべて置き換わります。</div>
+      <div class="btnrow"><button class="btn danger" data-a="impDo">読み込む</button><button class="btn del" data-a="boxNo">やめる</button></div>`
+      :`<button class="btn del" style="width:100%;margin-top:10px" data-a="impShow">ファイルから読み込む</button>`}
+  </div>
+  <div class="card"><div class="sec">Notion連携（準備中）</div>
+    <div class="sub" style="line-height:1.6;margin-bottom:10px">Notionの鍵はアプリに書かず、中継サーバー（GAS）に置きます。Notionへ送るのは会員番号・店名・業種・ランクなどの公開してよい項目だけで、名前・電話・自宅住所・ナンバーは送りません。</div>
+    <div class="f"><label>中継サーバーのURL</label><input id="relay" type="url" value="${esc(META.relayUrl||"")}" placeholder="https://script.google.com/macros/s/…/exec"></div>
+    <button class="btn" style="width:100%" data-a="relay">保存</button>
+  </div>
+  <div class="card"><div class="sec">テスト用</div>
+    ${P.reseed?`<div class="confirm">今のデータを消してダミーデータに戻します。<div class="btnrow"><button class="btn danger" data-a="reseedYes">本当に戻す</button><button class="btn del" data-a="back">やめる</button></div></div>`
+      :`<button class="btn del" style="width:100%" data-a="reseed">ダミーデータに戻す</button>`}
+    <div class="hint center" style="margin-top:12px">版 ${APP_VERSION}</div>
+  </div>`;
+};
+function namesText(){
+  const L=["メンバーリスト 名前表（"+new Date().toLocaleString("ja-JP")+"）",""];
+  STATE.members.slice().sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true})).forEach(m=>{
+    L.push(`${m.no}　${m.name}${m.rep?"　代表："+m.rep:""}`);
+    staffOf(m.id).forEach(s=>{
+      L.push(`　${s.no}　${s.name}${s.phone?"　"+s.phone:""}${s.address?"　"+s.address:""}`);
+      [s.car1,s.car2].forEach((c,i)=>{if(c.plate)L.push(`　　車両${i+1}：${c.plate}`);});
+    });
+  });
+  return L.join("\n");
+}
+async function copy(t){
+  try{await navigator.clipboard.writeText(t);}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove();}
+}
+
+/* ================= 起動 ================= */
+if(!window.crypto||!crypto.subtle){document.body.innerHTML='<div style="padding:40px;color:#fff">このページは https で開いてください。</div>';}
+else{
+  bootLock();
+  if(navigator.storage&&navigator.storage.persist)navigator.storage.persist().catch(()=>{}); // 端末の自動整理で消されにくくする
+  if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js",{updateViaCache:"none"}).catch(()=>{});
+}
+</script>
+</body>
+</html>
