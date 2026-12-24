@@ -85,6 +85,16 @@ textarea,input,select{font-family:inherit}
 .empty{color:var(--sub);text-align:center;padding:40px 0}
 .newsrow{display:flex;flex-direction:column;gap:3px;width:100%;padding:11px 0;background:none;border:none;border-top:1px solid var(--line,#5a414e);color:#fff;font:inherit;font-size:15px;text-align:left;cursor:pointer}.newsrow b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.newsrow span{flex:none;color:var(--sub);font-size:12px}
 .footlink{display:block;margin:26px auto 0;color:var(--sub);background:none;border:none;font-size:13px;text-decoration:underline;cursor:pointer;font-family:inherit}
+/* 車検の写真 */
+.photos{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.photo{display:block;width:100%;padding:0;border:2px solid var(--cardline);border-radius:12px;background:var(--input);color:#fff;font:inherit;font-size:13px;overflow:hidden;text-align:center}
+.photo img{display:block;width:100%;height:120px;object-fit:cover}
+.photo .none{display:flex;align-items:center;justify-content:center;height:120px;padding:8px;color:var(--sub);font-size:12px;line-height:1.5}
+.photo span{display:block;padding:7px 4px;font-weight:700}
+#viewer{position:fixed;inset:0;z-index:45;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#viewer .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--bg)}#viewer .bar b{flex:1;font-size:15px}
+#viewer .pic{flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
+#viewer img{display:block;width:100%;height:100%;object-fit:contain}#viewer.big img{width:260%;max-width:none;height:auto}
 /* lock */
 #lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
 #lock.hidden{display:none}
@@ -116,7 +126,7 @@ textarea,input,select{font-family:inherit}
 "use strict";
 /* ================= 設定 ================= */
 const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
-const APP_VERSION="2026-12-18-4";      // 更新したら sw.js の VERSION もそろえる
+const APP_VERSION="2026-12-24-1";      // 更新したら sw.js の VERSION もそろえる
 const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
 const PBKDF2_ITER=310000;
 const RELAY_URL="https://script.google.com/macros/s/AKfycbwCmJwuy4q2mLlY-zBnwarV2iA0xN3-4UJYSWHtBm_6YuXNl0BtMv1MvIrR7pjPxaSo/exec"; // フォームと同じ送り先（鍵ではない）
@@ -126,7 +136,7 @@ const SYNC_MS=3*60*1000;             // 開いている間、フォームの新�
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const uid=()=>crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+Math.random().toString(36).slice(2);
 const nowISO=()=>new Date().toISOString();
-const b64=buf=>btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64=buf=>{const a=new Uint8Array(buf);let s="";for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode.apply(null,a.subarray(i,i+8192));return btoa(s);}; // 大きいデータでも止まらないように少しずつ
 const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const enc=new TextEncoder(), dec=new TextDecoder();
 
@@ -160,19 +170,80 @@ async function loadState(){
   return JSON.parse(dec.decode(await aesDec(DATA_KEY,JSON.parse(raw))));
 }
 
+/* --- 車検の写真（1枚ずつ暗号化して、このiPhoneの中の別の置き場所に入れる） --- */
+const PHOTO_DB="jamml_photos_v1";
+let photoDb=null;
+function openPhotoDb(){
+  return photoDb||(photoDb=new Promise((ok,ng)=>{
+    const r=indexedDB.open(PHOTO_DB,1);
+    r.onupgradeneeded=()=>r.result.createObjectStore("p");
+    r.onsuccess=()=>{const db=r.result;db.onclose=()=>{photoDb=null;};db.onversionchange=()=>{db.close();photoDb=null;};ok(db);};
+    r.onerror=()=>{photoDb=null;ng(r.error);};
+  }));
+}
+async function photoTx(mode,fn,again){
+  try{
+    const db=await openPhotoDb();
+    return await new Promise((ok,ng)=>{const t=db.transaction("p",mode);let r;t.oncomplete=()=>ok(r&&r.result);t.onerror=t.onabort=()=>ng(t.error||new Error("photo"));r=fn(t.objectStore("p"));});
+  }catch(e){photoDb=null;if(again)throw e;return photoTx(mode,fn,true);} // 裏に回ったあとは接続が切れていることがあるので、1度だけやり直す
+}
+const photoKey=(kid,p)=>kid+"/"+p;
+async function putPhoto(dk,kid,p,bytes){
+  const iv=crypto.getRandomValues(new Uint8Array(12)),ct=await crypto.subtle.encrypt({name:"AES-GCM",iv},dk,bytes);
+  await photoTx("readwrite",o=>o.put({iv,ct},photoKey(kid,p)));
+}
+async function getPhoto(dk,kid,p){
+  const v=await photoTx("readonly",o=>o.get(photoKey(kid,p)));
+  if(!v)return null;
+  try{return new Uint8Array(await crypto.subtle.decrypt({name:"AES-GCM",iv:v.iv},dk,v.ct));}catch(e){return null;}
+}
+const dropPhotos=kid=>photoTx("readwrite",o=>o.delete(IDBKeyRange.bound(kid+"/",kid+"/\uffff")));
+// 車検依頼が残っていない写真を消す
+async function sweepPhotos(){
+  if(!STATE)return;
+  const keys=await photoTx("readonly",o=>o.getAllKeys());
+  if(!STATE)return;
+  const live=new Set(shakens().filter(k=>!k.photosDeletedAt).map(k=>k.id)),gone=keys.filter(k=>!live.has(k.split("/")[0]));
+  if(gone.length)await photoTx("readwrite",o=>{gone.forEach(k=>o.delete(k));});
+}
+const cleanPhotos=a=>(Array.isArray(a)?a:[]).filter(p=>p&&/^[\w-]+$/.test(p.key)).map(p=>({key:p.key,label:String(p.label||"写真"),type:/^image\/(jpeg|png|webp|gif|heic)$/.test(p.type)?p.type:"application/octet-stream",size:+p.size||0,sha:String(p.sha||""),...(p.missing?{missing:true}:{})}));
+const mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+"KB":(n/1048576).toFixed(1)+"MB";
+const photoTotal=()=>{const a=shakens().filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos||[]).filter(p=>!p.missing);return{n:a.length,size:a.reduce((x,p)=>x+p.size,0)};};
+
 /* --- 書き出し・読み込み（暗号化したまま1つのファイルにする。開くにはパスコードが必要） --- */
 const BACKUP_APP="jam-memberlist";
 async function passOk(p){try{await unwrapDataKey(await passKey(p,unb64(META.pass.salt)),META.pass.wrapped);return true}catch(e){return false}}
-async function makeBackup(pass){
+async function makeBackup(pass,withPhotos){
   const salt=crypto.getRandomValues(new Uint8Array(16));
-  const box=await aesEnc(await passKey(pass,salt),enc.encode(JSON.stringify({...STATE,link:undefined})));
-  return JSON.stringify({app:BACKUP_APP,v:1,createdAt:nowISO(),salt:b64(salt),...box});
+  const bk=await passKey(pass,salt),dk=DATA_KEY,S=STATE,box=await aesEnc(bk,enc.encode(JSON.stringify({...S,link:undefined})));
+  const head=JSON.stringify({app:BACKUP_APP,v:1,createdAt:nowISO(),salt:b64(salt),...box});
+  if(!withPhotos)return{parts:[head],lost:0};
+  const parts=[head.slice(0,-1)+',"photos":['];let n=0,lost=0; // 写真も1枚ずつ、書き出し用のパスコードで暗号化し直す
+  for(const k of (S.shaken||[]))for(const p of (k.photosDeletedAt?[]:k.photos||[])){
+    if(p.missing)continue;
+    const bytes=await getPhoto(dk,k.id,p.key);if(!bytes){lost++;continue;}
+    parts.push((n++?",":"")+JSON.stringify({id:photoKey(k.id,p.key),...await aesEnc(bk,bytes)}));
+  }
+  parts.push("]}");
+  return{parts,lost};
 }
 async function openBackup(text,pass){
   let o;try{o=JSON.parse(text)}catch(e){throw new Error("このアプリのバックアップではありません")}
   if(!o||o.app!==BACKUP_APP||o.v!==1||!o.salt||!o.iv||!o.ct)throw new Error("このアプリのバックアップではありません");
-  let d;try{d=JSON.parse(dec.decode(await aesDec(await passKey(pass,unb64(o.salt)),o)))}catch(e){throw new Error("パスコードが違うか、ファイルが壊れています")}
-  return cleanState(d);
+  const bk=await passKey(pass,unb64(o.salt));
+  let d;try{d=JSON.parse(dec.decode(await aesDec(bk,o)))}catch(e){throw new Error("パスコードが違うか、ファイルが壊れています")}
+  d=cleanState(d);
+  return{d,photos:Array.isArray(o.photos)?o.photos:[],bk};
+}
+// バックアップの写真を、このiPhoneの鍵で暗号化し直して入れる。会員データを置き換える前に行う
+async function restorePhotos(b){
+  const dk=DATA_KEY,want=new Set(b.d.shaken.filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos.map(p=>photoKey(k.id,p.key))));
+  for(const x of b.photos){
+    if(!x||!want.has(x.id))continue;
+    const i=x.id.lastIndexOf("/");let bytes;
+    try{bytes=await aesDec(b.bk,x);}catch(e){throw new Error("写真の一部が壊れていて読み込めません。今のデータはそのままです");}
+    try{await putPhoto(dk,x.id.slice(0,i),x.id.slice(i+1),bytes);}catch(e){throw new Error("写真を保存できませんでした（空き容量を確かめてください）。今のデータはそのままです");}
+  }
 }
 // 足りない項目があっても画面が止まらないように形をそろえる
 function cleanState(d){
@@ -182,7 +253,7 @@ function cleanState(d){
   const members=d.members.map(x=>{const m=base(x);str(m,["no","name"]);return m;});
   const staff=(d.staff||[]).map(x=>{const s=base(x);str(s,["no","name","memberId","phone","insta","memo"]);s.car1=Object.assign({},s.car1);s.car2=Object.assign({},s.car2);return s;});
   const referrals=(d.referrals||[]).map(x=>{const r=base(x);str(r,["to","memberId"]);return r;});
-  const shaken=(d.shaken||[]).map(x=>{const k=base(x);str(k,["name","receipt"]);k.result=Object.assign({},k.result);return k;});
+  const shaken=(d.shaken||[]).map(x=>{const k=base(x);str(k,["name","receipt"]);k.result=Object.assign({},k.result);k.photos=cleanPhotos(k.photos);return k;});
   return {members,staff,referrals,shaken,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
 }
 // 戻せたことを知らせる。back＝読み込む前には無かった会員のid
@@ -197,8 +268,8 @@ function showRestored(d,back){
     const c=stack[0].el.querySelector(".back-in");if(c)c.scrollIntoView({block:"center"});};
   document.body.appendChild(el);b.focus({preventScroll:true});
 }
-async function shareFile(text){
-  const name="memberlist-"+new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"})+".json",file=new File([text],name,{type:"application/json"});
+async function shareFile(parts){
+  const name="memberlist-"+new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"})+".json",file=new File(parts,name,{type:"application/json"});
   if(navigator.canShare&&navigator.canShare({files:[file]})){
     try{await navigator.share({files:[file]});return"書き出しました";}catch(e){if(e.name==="AbortError")return"書き出しをやめました";}
   }
@@ -306,12 +377,13 @@ async function afterUnlock(fresh){
   lockEl.className="hidden";lockEl.innerHTML="";
   if(!stack.length) push("list",{});
   else rerenderAll();
+  sweepPhotos().catch(()=>{});
   syncForms();
 }
 function lockNow(){
   DATA_KEY=null;STATE=null;
-  document.getElementById("done")?.remove();
-  stack.forEach(s=>s.el.remove());stack.length=0;
+  document.getElementById("done")?.remove();document.getElementById("viewer")?.remove();
+  stack.forEach(s=>s.el.remove());stack.length=0;freeUrls();
   bootLock();
 }
 document.addEventListener("visibilitychange",()=>{
@@ -327,6 +399,7 @@ document.addEventListener("visibilitychange",()=>{
 let syncing=false,syncNote="";
 const isRelayUrl=u=>/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u||"");
 const hex=buf=>[...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+const sha256b=async b=>hex(await crypto.subtle.digest("SHA-256",b));
 const sha256=async s=>hex(await crypto.subtle.digest("SHA-256",enc.encode(s)));
 async function relay(action,extra){
   const c=new AbortController(),t=setTimeout(()=>c.abort(),60000);
@@ -421,8 +494,8 @@ function takeInShaken(it){
   const b=JSON.parse(it.body),r=b.result||{},t=nowISO();
   const k={id:uid(),receipt:/^K-/.test(it.number)?it.number:"",name:(b.test?"【テスト】":"")+(b.name||"（名前なし）"),phone:b.phone||"",address:b.address||"",
     mileage:b.mileage||"",taxNetPaid:!!b.taxNetPaid,note:[b.pickupPlace&&"引取場所："+b.pickupPlace,b.deliveryPlace&&"納車場所："+b.deliveryPlace,b.note&&"備考："+b.note,b.remarks&&"備考："+b.remarks].filter(Boolean).join("\n"),
-    result:{judge:r.judge||"",reason:r.reason||"",car:r.car||"",model:r.model||"",firstReg:r.firstReg||"",expiry:r.expiry||"",plate:r.plate||"",ocr:r.ocr||"",gasMatch:r.gasMatch||"",url:isNotionUrl(r.url)?r.url:""},
-    status:"新規",memo:"",at:it.at||t,createdAt:it.at||t,updatedAt:t};
+    result:{judge:r.judge||"",reason:r.reason||"",car:r.car||"",model:r.model||"",firstReg:r.firstReg||"",expiry:r.expiry||"",plate:r.plate||"",vin:r.vin||"",ocr:r.ocr||"",gasMatch:r.gasMatch||"",url:isNotionUrl(r.url)?r.url:""},
+    photos:cleanPhotos(r.photos),status:"新規",memo:"",at:it.at||t,createdAt:it.at||t,updatedAt:t};
   k.unseen={form:"車検依頼",at:k.at};
   shakens().push(k);
   STATE.intake.push({id:it.id,number:it.number,body:it.body,shakenId:k.id,at:it.at||t});
@@ -452,9 +525,49 @@ async function verifySaved(ids){
     const x=(d.intake||[]).find(y=>y.id===id);
     const [list,oid]=!x?[]:x.staffId?["staff",x.staffId]:x.shakenId?["shaken",x.shakenId]:["members",x.memberId];
     const there=x&&((d[list]||[]).some(o=>o.id===oid)||!(STATE[list]||[]).some(o=>o.id===oid)); // 後者＝本人がもう削除した分
-    if(x&&x.body&&there)out.push({id,sha:await sha256(x.id+"\n"+x.number+"\n"+x.body)});
+    if(!x||!x.body||!there)continue;
+    const o={id,sha:await sha256(x.id+"\n"+x.number+"\n"+x.body)};
+    if(x.shakenId){ // 写真も、保存したものを開き直して照合する
+      const k=(d.shaken||[]).find(y=>y.id===x.shakenId),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
+      if(!k||!(STATE.shaken||[]).some(y=>y.id===k.id))o.discard=true;
+      else if(list.length){
+        o.photos={};o.missing=[];let all=true;
+        for(const p of list){
+          if((k.photos||[]).some(q=>q.key===p.key&&q.missing)){o.missing.push(p.key);continue;}
+          const bytes=await getPhoto(DATA_KEY,k.id,p.key),h=bytes?await sha256b(bytes):"";
+          if(h!==p.sha){all=false;break;}
+          o.photos[p.key]=h;
+        }
+        if(!all)continue;
+      }
+    }
+    out.push(o);
   }
   return out;
+}
+// 車検の写真を1枚ずつ取りに行く。途中で止まっても、次は足りない分だけ取る
+async function pullPhotos(S,items,alive){
+  let left=0,dirty=false;const dk=DATA_KEY;
+  for(const it of items){
+    const x=S.intake.find(y=>y.id===it.id);if(!x||!x.body||!x.shakenId)continue;
+    const k=(S.shaken||[]).find(y=>y.id===x.shakenId),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
+    if(!k||!list.length)continue;
+    if(!(k.photos||[]).length){k.photos=list;k.result.vin=k.result.vin||String((JSON.parse(x.body).result||{}).vin||"");dirty=true;} // 前のバージョンのアプリが内容だけ取り込んだ分
+    for(const p of k.photos){
+      if(p.missing)continue;
+      try{
+        const have=await getPhoto(dk,k.id,p.key);if(have&&await sha256b(have)===p.sha)continue;
+        alive();
+        const r=await relay("photo.get",{id:it.id,photo:p.key});alive();
+        if(r.missing){p.missing=true;dirty=true;continue;}
+        const bytes=unb64(r.data);if(await sha256b(bytes)!==p.sha)throw new Error("photo");
+        alive();if(!(S.shaken||[]).includes(k))break; // 取り込みの途中で本人が削除した
+        await putPhoto(dk,k.id,p.key,bytes);
+      }catch(e){if(e.message==="stopped")throw e;left++;}
+    }
+  }
+  if(dirty){alive();await persist();}
+  return left;
 }
 async function syncForms(byHand){
   if(syncing||!DATA_KEY||!STATE||!STATE.link||!STATE.link.on||!isRelayUrl(META.relayUrl)||(document.hidden&&!byHand))return;
@@ -474,11 +587,13 @@ async function syncForms(byHand){
         catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.staff=o.s;S.shaken=o.k;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
         added+=fresh.length;alive();
       }
+      const noPhoto=await pullPhotos(S,r.items,alive);alive();
       const checked=await verifySaved(r.items.map(x=>x.id));alive();
       const ack=checked.length?await relay("inbox.ack",{items:checked}):{deleted:[]};alive();
       S.intake.forEach(x=>{if(ack.deleted.includes(x.id))delete x.body;}); // 控えの番号だけ残し、二度目の取り込みを防ぐ
       if(ack.deleted.length)await persist();
       alive();
+      if(noPhoto)throw new Error("写真"+noPhoto+"枚をまだ取り込めていません。次の確認でやり直します");
       if(checked.length<r.items.length||ack.deleted.length<checked.length)throw new Error("一部の内容を確かめられませんでした。受信係に残してあります");
       more=r.more;
       if(!more){const left=S.intake.filter(x=>x.body&&!r.items.some(y=>y.id===x.id));if(left.length){left.forEach(x=>delete x.body);await persist();alive();}} // 受信係からはもう消えている
@@ -486,7 +601,7 @@ async function syncForms(byHand){
     }
     syncNote="フォームの確認 "+new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})+(added?"・新着"+added+"件":"・新着なし");
   }catch(e){if(STATE===S)syncNote=e.message==="stopped"?"":e.message;}
-  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);});}
+  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);if(s.type==="shaken"&&s.fill)s.fill();});}
 }
 setInterval(()=>syncForms(),SYNC_MS);
 
@@ -586,7 +701,7 @@ function pop(n){
   under.el.classList.remove("noanim");top.el.classList.remove("noanim");
   top.el.style.transform="translateX(100%)";
   under.el.style.transform="translateX(0)";under.el.classList.remove("covered");
-  setTimeout(()=>top.el.remove(),400);
+  setTimeout(()=>{top.el.remove();freeUrls();},400);
 }
 function popTo(type){let n=0;for(let i=stack.length-1;i>0&&stack[i].type!==type;i--)n++;if(n)pop(n);}
 function rerenderAll(){stack.forEach(render);}
@@ -914,13 +1029,51 @@ SCREENS.shakenList=scr=>{
     <span class="badge" style="--c:${judgeColor(k.result.judge)}">${esc(k.result.judge||"判定なし")}</span></div>
     <div class="meta">${esc(jpDate(k.at))}${k.receipt?" ・ "+esc(k.receipt):""} ・ ${esc(k.status||"新規")}${k.unseen?" ・ 未確認":""}</div></div>`).join(""):'<div class="empty">まだありません</div>'}`;
 };
+let liveUrls=[]; // 表示中の写真のアドレス。画面を閉じたら捨てる
+function freeUrls(scr){liveUrls=liveUrls.filter(x=>{if(x.scr!==scr&&stack.includes(x.scr))return true;URL.revokeObjectURL(x.url);return false;});}
+async function fillPhotos(scr,k){
+  const box=scr.el.querySelector("#photos");if(!box||!DATA_KEY)return;
+  const dk=DATA_KEY,got=[];
+  for(const p of k.photos){
+    let bytes=null;if(!p.missing)try{bytes=await getPhoto(dk,k.id,p.key);}catch(e){}
+    got.push({p,bytes});
+  }
+  if(DATA_KEY!==dk||!stack.includes(scr)||!box.isConnected||scr.el.querySelector("#photos")!==box)return;
+  freeUrls(scr);scr.files=[];
+  box.innerHTML=got.map(({p,bytes},i)=>{
+    if(!bytes)return`<div class="photo"><div class="none">${p.missing?"届く前に消されていました":syncing?"取り込んでいます…":"まだこのiPhoneにありません"}</div><span>${esc(p.label)}</span></div>`;
+    const f=new File([bytes],(k.receipt||"車検")+"_"+p.label+(p.type==="image/png"?".png":p.type==="image/webp"?".webp":p.type==="image/heic"?".heic":".jpg"),{type:p.type}),url=URL.createObjectURL(f);
+    liveUrls.push({scr,url});scr.files.push(f);
+    return`<button class="photo" data-a="photo" data-i="${scr.files.length-1}" data-u="${esc(url)}" data-l="${esc(p.label)}"><img src="${esc(url)}" alt="${esc(p.label)}"><span>${esc(p.label)}</span></button>`;
+  }).join("");
+  const all=scr.el.querySelector('[data-a="sendAll"]');if(all)all.disabled=!scr.files.length;
+}
+async function sharePhotos(files){
+  if(navigator.canShare&&navigator.canShare({files})){try{await navigator.share({files});}catch(e){if(e.name!=="AbortError")alert("送れませんでした。もう一度押してください");}return;}
+  files.forEach(f=>{const a=document.createElement("a");a.href=URL.createObjectURL(f);a.download=f.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000);});
+}
+function showPhoto(file,url,label){
+  document.getElementById("viewer")?.remove();
+  const el=document.createElement("div");el.id="viewer";el.setAttribute("role","dialog");el.setAttribute("aria-label",label);
+  el.innerHTML=`<div class="bar"><b>${esc(label)}</b><button class="btn small" id="vsend">送る・保存</button><button class="btn small del" id="vclose">閉じる</button></div><div class="pic"><img src="${esc(url)}" alt="${esc(label)}"></div>`;
+  el.querySelector("#vclose").onclick=()=>el.remove();
+  el.querySelector("#vsend").onclick=()=>sharePhotos([file]);
+  el.querySelector("img").onclick=()=>el.classList.toggle("big"); // 押すと拡大、もう一度押すと戻る
+  document.body.appendChild(el);
+}
 SCREENS.shaken=scr=>{
   const k=shakens().find(x=>x.id===scr.params.id),P=scr.params;
   if(!k)return`<button class="back" data-a="back">← 戻る</button><div class="empty">この車検依頼は削除されました</div>`;
   const r=k.result,mt=matchPerson(k);
   const hitBtn=h=>{const l=personLabel(h);return l?`<button class="newsrow" data-a="${h.kind==="staff"?"openStaff":"openMember"}" data-id="${esc(h.id)}"><b>${esc(l)}</b><span>${esc(h.why.join("・"))}が一致　›</span></button>`:"";};
   const staffHit=mt.result==="一致"&&mt.hits[0].kind==="staff"?findS(mt.hits[0].id):null;
-  scr.after=s=>bind(s,{
+  const pics=k.photosDeletedAt?[]:k.photos||[],waiting=()=>(STATE.intake||[]).some(x=>x.shakenId===k.id&&x.body); // waiting＝まだ受け渡しの途中
+  scr.after=s=>{s.fill=()=>{const n=shakens().find(x=>x.id===k.id);if(n&&!n.photosDeletedAt&&(n.photos||[]).length)return s.el.querySelector("#photos")?fillPhotos(s,n):undefined;};s.fill();bind(s,{
+    photo:d=>showPhoto(s.files[+d.i],d.u,d.l),
+    sendAll:()=>{if(s.files&&s.files.length)sharePhotos(s.files);},
+    picDel:()=>{P.picErr=waiting()?"まだ取り込みの途中です。終わってから消してください":"";P.confirmPic=!P.picErr;render(s);},
+    picNo:()=>{P.confirmPic=false;render(s);},
+    picYes:async()=>{if(waiting())return;k.photosDeletedAt=nowISO();P.confirmPic=false;await persist();await dropPhotos(k.id).catch(()=>{});render(s);},
     back:()=>pop(),
     seen:async()=>{delete k.unseen;await save();},
     openMember:d=>push("member",{id:d.id}),
@@ -930,8 +1083,8 @@ SCREENS.shaken=scr=>{
     memo:async()=>{k.memo=s.el.querySelector("#memo").value.slice(0,5000);k.updatedAt=nowISO();await persist();P.memoOk=true;render(s);P.memoOk=false;},
     del:()=>{P.confirmDel=true;render(s);},
     delNo:()=>{P.confirmDel=false;render(s);},
-    delYes:async()=>{STATE.shaken=shakens().filter(x=>x.id!==k.id);await persist();pop();},
-  });
+    delYes:async()=>{STATE.shaken=shakens().filter(x=>x.id!==k.id);await persist();await dropPhotos(k.id).catch(()=>{});pop();},
+  });};
   return`<button class="back" data-a="back">← 戻る</button>
   ${k.unseen?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認</div><div class="sub" style="line-height:1.6;margin-bottom:10px">車検依頼フォームから届きました（${esc(jpDate(k.at))}）</div><button class="btn" style="width:100%" data-a="seen">確認済みにする</button></div>`:""}
   <div class="card">
@@ -941,10 +1094,18 @@ SCREENS.shaken=scr=>{
     ${k.address?`<div class="grid2"><a class="btn" href="${mapUrl(k.address)}" target="_blank" rel="noopener">${pin} マップ</a></div>`:""}
     ${k.phone?drow("電話番号",`<a href="tel:${esc(k.phone.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(k.phone)}</a>`,1):""}
     ${drow("住所",k.address)}${drow("走行距離",k.mileage?k.mileage+" km":"")}${drow("判定の理由",r.reason)}
-    ${drow("車名",r.car)}${drow("型式",r.model)}${drow("初年度登録",r.firstReg)}${drow("車検満了日",r.expiry)}${drow("登録番号",r.plate)}${drow("車検証の読み取り",r.ocr)}
+    ${drow("車名",r.car)}${drow("型式",r.model)}${drow("初年度登録",r.firstReg)}${drow("車検満了日",r.expiry)}${drow("登録番号",r.plate)}${drow("車台番号",r.vin)}${drow("車検証の読み取り",r.ocr)}
     ${drow("納税",k.taxNetPaid?"ネットで支払い済み（証明書の写真なし）":"")}${drow("その他",k.note)}
-    ${isNotionUrl(r.url)?drow("Notion",`<a href="${esc(r.url)}" target="_blank" rel="noopener">写真・返信文を開く</a>`,1):""}
+    ${isNotionUrl(r.url)?drow("Notion",`<a href="${esc(r.url)}" target="_blank" rel="noopener">${(k.photos||[]).length?"返信文を開く":"写真・返信文を開く"}</a>`,1):""}
   </div>
+  ${pics.length?`<div class="card"><div class="sec">写真<small>${pics.length}枚・このiPhoneの中だけ</small></div>
+    <div class="photos" id="photos"></div>
+    <button class="btn" style="width:100%;margin-top:12px" data-a="sendAll" disabled>写真をまとめて送る・保存する</button>
+    ${P.picErr?`<div class="err">${esc(P.picErr)}</div>`:""}
+    ${P.confirmPic?`<div class="confirm">写真${pics.length}枚を消します。ほかの場所には残っていないので、元に戻せません。
+      <div class="btnrow"><button class="btn danger" data-a="picYes">本当に消す</button><button class="btn del" data-a="picNo">やめる</button></div></div>`
+     :`<button class="btn del" style="width:100%;margin-top:10px" data-a="picDel">写真だけ消す</button>`}
+  </div>`:k.photosDeletedAt?`<div class="card"><div class="sec">写真</div><div class="sub">${esc(jpDate(k.photosDeletedAt))} に消しました</div></div>`:""}
   <div class="card"><div class="sec">会員かどうか<small>${esc(mt.result)}</small></div>
     <div class="sub" style="line-height:1.6;margin-bottom:6px">${mt.result==="一致"?"名前・電話・住所のうち2つ以上が合う人が1人だけいます。":mt.result==="要確認"?"一部だけ合う人がいます。同じ人か確かめてください。":"名前・電話・住所が合う会員・スタッフはいません。"}</div>
     ${mt.hits.map(hitBtn).join("")}
@@ -956,7 +1117,7 @@ SCREENS.shaken=scr=>{
     <textarea class="memo" id="memo" rows="4" maxlength="5000" placeholder="連絡したこと、引き取りの日時など" style="margin-top:12px">${esc(k.memo)}</textarea>
     <div style="margin-top:12px;display:flex;align-items:center"><button class="btn" style="flex:none;padding:10px 20px" data-a="memo">メモを保存</button>${P.memoOk?'<span class="ok">保存しました</span>':""}</div>
   </div>
-  ${P.confirmDel?`<div class="confirm">この車検依頼を削除します。元に戻せません（Notionの行は残ります）。
+  ${P.confirmDel?`<div class="confirm">この車検依頼を削除します。${pics.length?"写真"+pics.length+"枚も消えます。":""}元に戻せません（Notionの行は残ります）。
      <div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
    :`<div class="btnrow"><button class="btn del" data-a="del">削除する</button></div>`}`;
 };
@@ -1040,16 +1201,18 @@ SCREENS.settings=scr=>{
       expShow:()=>{P.exp=true;P.imp=false;P.msg="";render(s);},
       impShow:()=>{P.imp=true;P.exp=false;P.msg="";render(s);},
       boxNo:()=>{P.exp=P.imp=false;render(s);},
-      expDo:async()=>{const p=s.el.querySelector("#xp").value;
+      expDo:async(d0,b)=>{const p=s.el.querySelector("#xp").value;
         if(!await passOk(p)){P.msg="パスコードが違います";return render(s);}
-        P.msg=await shareFile(await makeBackup(p));P.exp=false;render(s);},
+        const w=!!s.el.querySelector("#xph")?.checked;b.disabled=true;b.textContent="準備しています…";
+        try{const r=await makeBackup(p,w);P.msg=await shareFile(r.parts)+(r.lost?"。読み出せない写真が"+r.lost+"枚あり、入っていません":"");P.exp=false;}catch(e){P.msg="書き出せませんでした。写真を外して試してください";}
+        render(s);},
       impDo:async()=>{const f=s.el.querySelector("#impf").files[0],p=s.el.querySelector("#xp").value;
         if(!f||!p){P.msg="ファイルとパスコードを入れてください";return render(s);}
-        try{const d=await openBackup(await f.text(),p);d.link=STATE.link;const had=new Set(STATE.members.map(m=>m.id));
-          STATE=d;normalizeAll();await persist();P.imp=false;P.msg="";rerenderAll();showRestored(d,new Set(d.members.map(m=>m.id).filter(id=>!had.has(id))));}
+        try{const bu=await openBackup(await f.text(),p),d=bu.d;await restorePhotos(bu);d.link=STATE.link;const had=new Set(STATE.members.map(m=>m.id));
+          STATE=d;normalizeAll();await persist();sweepPhotos().catch(()=>{});P.imp=false;P.msg="";rerenderAll();showRestored(d,new Set(d.members.map(m=>m.id).filter(id=>!had.has(id))));}
         catch(e){P.msg=e.message||"読み込めませんでした";render(s);}},
       reseed:()=>{P.reseed=true;render(s);},
-      reseedYes:async()=>{const link=STATE.link;STATE=seed();STATE.link=link;normalizeAll();await persist();P.reseed=false;P.msg="ダミーデータに戻しました";rerenderAll();},
+      reseedYes:async()=>{const link=STATE.link;STATE=seed();STATE.link=link;normalizeAll();await persist();sweepPhotos().catch(()=>{});P.reseed=false;P.msg="ダミーデータに戻しました";rerenderAll();},
       pass:async()=>{const a=s.el.querySelector("#np").value;if(!/^\d{6,12}$/.test(a)){P.msg="6〜12桁の数字にしてください";return render(s);}
         const salt=crypto.getRandomValues(new Uint8Array(16));META.pass={salt:b64(salt),wrapped:await wrapDataKey(await passKey(a,salt))};saveMeta();P.msg="パスコードを変えました";render(s);},
       linkNew:async()=>{STATE.link={key:b64(crypto.getRandomValues(new Uint8Array(32))),on:true};await persist();META.relayUrl=RELAY_URL;saveMeta();P.msg="準備できました。下の照合番号をコピーして、りひとぅんに送ってください";render(s);},
@@ -1076,11 +1239,13 @@ SCREENS.settings=scr=>{
     <div class="sub" style="line-height:1.6;margin-bottom:10px">名前などはiPhone内だけにあります。ときどき全データを書き出して、「ファイル」に保存してください。ファイルは暗号化されていて、パスコードがないと開けません。名前表は暗号化されないので、ロックしたメモにだけ貼ってください。</div>
     <button class="btn" style="width:100%" data-a="names">名前表をコピー</button>
     ${P.exp?`<div class="f" style="margin-top:14px"><label>今のパスコード</label><input id="xp" type="password" inputmode="numeric" maxlength="12" autocomplete="off"><div class="hint">読み込むときも、このパスコードが必要です。</div></div>
+      ${photoTotal().n?`<label style="display:flex;align-items:center;gap:10px;font-size:15px;margin-bottom:6px"><input id="xph" type="checkbox" checked style="width:22px;height:22px;flex:none">車検の写真も入れる（${photoTotal().n}枚・約${mb(photoTotal().size*1.4)}）</label>
+      <div class="hint">写真はこのiPhoneにしかありません。大きすぎて書き出せないときは、終わった依頼の写真を消してください。</div>`:""}
       <div class="btnrow"><button class="btn" data-a="expDo">書き出す</button><button class="btn del" data-a="boxNo">やめる</button></div>`
       :`<button class="btn" style="width:100%;margin-top:10px" data-a="expShow">全データをファイルに書き出す</button>`}
     ${P.imp?`<div class="f" style="margin-top:14px"><label>書き出したファイル</label><input id="impf" type="file" accept=".json,application/json"></div>
       <div class="f"><label>書き出したときのパスコード</label><input id="xp" type="password" inputmode="numeric" maxlength="12" autocomplete="off"></div>
-      <div class="confirm">今のデータはすべて置き換わります。</div>
+      <div class="confirm">今のデータは、車検の写真も含めてすべて置き換わります。</div>
       <div class="btnrow"><button class="btn danger" data-a="impDo">読み込む</button><button class="btn del" data-a="boxNo">やめる</button></div>`
       :`<button class="btn del" style="width:100%;margin-top:10px" data-a="impShow">ファイルから読み込む</button>`}
   </div>
@@ -1096,7 +1261,7 @@ SCREENS.settings=scr=>{
   <div class="card"><div class="sec">テスト用</div>
     ${P.reseed?`<div class="confirm">今のデータを消してダミーデータに戻します。<div class="btnrow"><button class="btn danger" data-a="reseedYes">本当に戻す</button><button class="btn del" data-a="back">やめる</button></div></div>`
       :`<button class="btn del" style="width:100%" data-a="reseed">ダミーデータに戻す</button>`}
-    <div class="hint center" style="margin-top:12px">版 ${APP_VERSION}</div>
+    <div class="hint center" style="margin-top:12px">バージョン ${APP_VERSION}</div>
   </div>`;
 };
 function namesText(){

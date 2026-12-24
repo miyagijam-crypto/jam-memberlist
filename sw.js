@@ -1,6 +1,6 @@
 // 画面のファイルだけを控える。会員データはここでは扱わない。
 // つながるときは必ず新しい版を取りに行き、圏外のときだけ控えを出す。
-const VERSION = '2026-12-18-4';
+const VERSION = '2026-12-24-1';
 const PREFIX = 'jam-memberlist-';
 const CACHE = PREFIX + VERSION;
 const FILES = ['./', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
