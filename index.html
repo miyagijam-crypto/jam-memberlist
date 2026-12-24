@@ -83,7 +83,7 @@ textarea,input,select{font-family:inherit}
 .confirm{border:2px solid var(--red);border-radius:12px;padding:12px;margin-top:12px;font-size:14px}
 .center{text-align:center}
 .empty{color:var(--sub);text-align:center;padding:40px 0}
-.newsrow{display:flex;justify-content:space-between;gap:10px;width:100%;padding:11px 0;background:none;border:none;border-top:1px solid var(--line,#5a414e);color:#fff;font:inherit;font-size:15px;text-align:left;cursor:pointer}.newsrow b{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.newsrow span{flex:none;color:var(--sub);font-size:12px}
+.newsrow{display:flex;flex-direction:column;gap:3px;width:100%;padding:11px 0;background:none;border:none;border-top:1px solid var(--line,#5a414e);color:#fff;font:inherit;font-size:15px;text-align:left;cursor:pointer}.newsrow b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.newsrow span{flex:none;color:var(--sub);font-size:12px}
 .footlink{display:block;margin:26px auto 0;color:var(--sub);background:none;border:none;font-size:13px;text-decoration:underline;cursor:pointer;font-family:inherit}
 /* lock */
 #lock{position:fixed;inset:0;z-index:50;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:24px}
@@ -116,7 +116,7 @@ textarea,input,select{font-family:inherit}
 "use strict";
 /* ================= 設定 ================= */
 const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
-const APP_VERSION="2026-12-18-3";      // 更新したら sw.js の VERSION もそろえる
+const APP_VERSION="2026-12-18-4";      // 更新したら sw.js の VERSION もそろえる
 const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
 const PBKDF2_ITER=310000;
 const RELAY_URL="https://script.google.com/macros/s/AKfycbwCmJwuy4q2mLlY-zBnwarV2iA0xN3-4UJYSWHtBm_6YuXNl0BtMv1MvIrR7pjPxaSo/exec"; // フォームと同じ送り先（鍵ではない）
@@ -132,7 +132,7 @@ const enc=new TextEncoder(), dec=new TextDecoder();
 
 /* ================= 暗号（端末内保存はすべて暗号化） ================= */
 let DATA_KEY=null;     // 解除中だけメモリに持つ
-let STATE=null;        // {members,staff,referrals}
+let STATE=null;        // {members,staff,referrals,shaken,intake,link}
 let META=null;
 
 async function passKey(pass,salt){
@@ -182,7 +182,8 @@ function cleanState(d){
   const members=d.members.map(x=>{const m=base(x);str(m,["no","name"]);return m;});
   const staff=(d.staff||[]).map(x=>{const s=base(x);str(s,["no","name","memberId","phone","insta","memo"]);s.car1=Object.assign({},s.car1);s.car2=Object.assign({},s.car2);return s;});
   const referrals=(d.referrals||[]).map(x=>{const r=base(x);str(r,["to","memberId"]);return r;});
-  return {members,staff,referrals,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
+  const shaken=(d.shaken||[]).map(x=>{const k=base(x);str(k,["name","receipt"]);k.result=Object.assign({},k.result);return k;});
+  return {members,staff,referrals,shaken,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
 }
 // 戻せたことを知らせる。back＝読み込む前には無かった会員のid
 function showRestored(d,back){
@@ -360,6 +361,12 @@ function memberFromForm(it){
 // 1件を会員一覧に入れる。同じ番号の会員がもういるときは、空いている項目だけ埋め、違う内容はメモに残す
 const FORM_LABEL={name:"名前",rep:"代表者",industry:"業種",address:"住所",tel:"電話",lineName:"LINE表示名",lineAcc:"LINEアカウント",insta:"Instagram",hp:"ホームページ",payMethod:"決済方法",memo:"メモ"};
 function takeIn(it){
+  const form=JSON.parse(it.body).form;
+  if(form==="staff")return takeInStaff(it);
+  if(form==="shaken")return takeInShaken(it);
+  return takeInMember(it);
+}
+function takeInMember(it){
   const f=memberFromForm(it),t=nowISO(),form=JSON.parse(it.body).form==="join"?"入会":"一般登録";
   let m=STATE.members.find(x=>x.no===f.no);
   if(m){
@@ -372,12 +379,79 @@ function takeIn(it){
   m.unseen={form,at:it.at||t};
   STATE.intake.push({id:it.id,number:it.number,body:it.body,memberId:m.id,at:it.at||t});
 }
+// スタッフ登録：スタッフ番号（S-0012-03）→ 記入されたショップ番号 → 店名がぴったり1件、の順でショップを探す
+const isNotionUrl=u=>/^https:\/\/(app\.|www\.)?notion\.(so|com)\/[^\s"'<>]*$/.test(String(u||""));
+const STAFF_NO=/^(TEST-)?S-\d{4}-\d{2,}$/;
+const shakens=()=>STATE.shaken||(STATE.shaken=[]);
+function shopFor(no,b){
+  const byNo=n=>STATE.members.find(m=>m.no===n&&isShop(m));
+  if(no){const m=byNo(no.replace(/-\d+$/,""));if(m)return m;}
+  const k=String(b.shop||"").normalize("NFKC").toUpperCase().replace(/\s/g,""),mm=k.match(/^(TEST-)?S-?(\d{1,4})$/);
+  if(mm){const m=byNo((mm[1]||"")+"S-"+mm[2].padStart(4,"0"));if(m)return m;}
+  const nm=String(b.shopName||(!mm?b.shop:"")||"").trim();
+  if(nm){const c=STATE.members.filter(m=>isShop(m)&&m.name.replace(/^【テスト】/,"")===nm);if(c.length===1)return c[0];}
+  return null;
+}
+function takeInStaff(it){
+  const b=JSON.parse(it.body),t=nowISO(),no=STAFF_NO.test(it.number)?it.number:"",shop=shopFor(no,b),memo=[];
+  const iso=/^\d{4}-\d{2}-\d{2}$/.test(b.expiry||"");
+  if(b.expiry&&!iso)memo.push("車検満了日（記入そのまま）："+b.expiry);
+  if(!shop)memo.push("ショップが見つかりません（記入："+(b.shop||b.shopName||"なし")+"）。この画面でショップにつないでください");
+  const f={name:(b.test?"【テスト】":"")+(b.name||b.lineName||"（名前なし）"),phone:b.phone||"",lineId:b.lineId||"",lineName:b.lineName||"",insta:(b.instagram||"").replace(/^@/,"")};
+  const sq=v=>String(v||"").replace(/^【テスト】/,"").replace(/\s/g,"");
+  let s=no&&STATE.staff.find(x=>x.no===no);
+  if(s&&sq(s.name)&&sq(s.name)!==sq(f.name)){memo.push("同じ番号 "+no+" のスタッフ（"+s.name+"）がもういます。どちらかの番号を直してください");s=null;} // 別の人には混ぜない
+  if(s){
+    const diff=[];
+    for(const k in f){if(!f[k]||f[k]===s[k])continue;if(!s[k])s[k]=f[k];else diff.push(k+"："+f[k]);}
+    if(b.carName&&!s.car1.model)s.car1.model=b.carName;if(iso&&!s.car1.expiry)s.car1.expiry=b.expiry;
+    if(diff.length||memo.length)s.memo=(s.memo?s.memo+"\n":"")+"【フォームの内容】\n"+diff.concat(memo).join("\n");
+    s.updatedAt=t;
+  }else{
+    s=Object.assign({id:uid(),memberId:shop?shop.id:"",no,address:"",points:0,createdAt:it.at||t,updatedAt:t,
+      memo:["状態：在籍"].concat(memo).join("\n"),car1:{model:b.carName||"",expiry:iso?b.expiry:"",status:""},car2:{}},f);
+    STATE.staff.push(s);
+  }
+  if(!s.memberId&&shop)s.memberId=shop.id;
+  s.unseen={form:"スタッフ登録",at:it.at||t};
+  STATE.intake.push({id:it.id,number:it.number,body:it.body,staffId:s.id,at:it.at||t});
+}
+// 車検依頼：内容と判定をiPhoneに置き、会員かどうかはiPhoneの中で照合する
+function takeInShaken(it){
+  const b=JSON.parse(it.body),r=b.result||{},t=nowISO();
+  const k={id:uid(),receipt:/^K-/.test(it.number)?it.number:"",name:(b.test?"【テスト】":"")+(b.name||"（名前なし）"),phone:b.phone||"",address:b.address||"",
+    mileage:b.mileage||"",taxNetPaid:!!b.taxNetPaid,note:[b.pickupPlace&&"引取場所："+b.pickupPlace,b.deliveryPlace&&"納車場所："+b.deliveryPlace,b.note&&"備考："+b.note,b.remarks&&"備考："+b.remarks].filter(Boolean).join("\n"),
+    result:{judge:r.judge||"",reason:r.reason||"",car:r.car||"",model:r.model||"",firstReg:r.firstReg||"",expiry:r.expiry||"",plate:r.plate||"",ocr:r.ocr||"",gasMatch:r.gasMatch||"",url:isNotionUrl(r.url)?r.url:""},
+    status:"新規",memo:"",at:it.at||t,createdAt:it.at||t,updatedAt:t};
+  k.unseen={form:"車検依頼",at:k.at};
+  shakens().push(k);
+  STATE.intake.push({id:it.id,number:it.number,body:it.body,shakenId:k.id,at:it.at||t});
+}
+// 会員照合：名前・電話・住所のうち2つ以上が合う会員かスタッフが1人だけなら「一致」
+function matchPerson(q){
+  const digits=s=>String(s||"").normalize("NFKC").replace(/\D/g,""),squash=s=>String(s||"").normalize("NFKC").replace(/^【テスト】/,"").replace(/\s/g,"");
+  const addr=s=>String(s||"").normalize("NFKC").replace(/^【テスト】/,"").replace(/[\s\-ー‐−丁目番地号の]/g,"");
+  const n=squash(q.name),t=digits(q.phone),a=addr(q.address),memoOf=(m,key)=>(String(m.memo||"").match(new RegExp("^"+key+"：(.+)$","m"))||[])[1]||"";
+  const score=(names,tels,addrs)=>{const why=[];
+    if(n&&n!=="（名前なし）"&&names.map(squash).includes(n))why.push("名前");
+    if(t.length>=8&&tels.map(digits).includes(t))why.push("電話");
+    if(a.length>=6&&addrs.map(addr).some(x=>x.length>=6&&(x.includes(a)||a.includes(x))))why.push("住所");
+    return why;};
+  const hits=[];
+  STATE.members.forEach(m=>{const why=score([m.name,m.rep],[m.tel,memoOf(m,"代表者の電話")],[m.address,memoOf(m,"個人の住所")]);if(why.length)hits.push({kind:"member",id:m.id,why});});
+  STATE.staff.forEach(s=>{const why=score([s.name],[s.phone],[s.address]);if(why.length)hits.push({kind:"staff",id:s.id,why});});
+  hits.sort((x,y)=>y.why.length-x.why.length);
+  const strong=hits.filter(h=>h.why.length>=2);
+  return{result:strong.length===1?"一致":hits.length?"要確認":"該当なし",hits:hits.slice(0,3)};
+}
+const personLabel=h=>{if(h.kind==="staff"){const s=findS(h.id);if(!s)return"";const m=findM(s.memberId);return s.name+"（"+(s.no||"番号なし")+(m?"・"+m.name+"のスタッフ":"")+"）";}const m=findM(h.id);return m?m.name+"（"+m.no+"）":"";};
 // 保存した暗号データを開き直し、会員が入っていることを確かめて、中身の照合値を作る
 async function verifySaved(ids){
   const d=await loadState(),out=[];
   for(const id of ids){
     const x=(d.intake||[]).find(y=>y.id===id);
-    const there=x&&(d.members.some(m=>m.id===x.memberId)||!STATE.members.some(m=>m.id===x.memberId)); // 後者＝本人がもう削除した会員
+    const [list,oid]=!x?[]:x.staffId?["staff",x.staffId]:x.shakenId?["shaken",x.shakenId]:["members",x.memberId];
+    const there=x&&((d[list]||[]).some(o=>o.id===oid)||!(STATE[list]||[]).some(o=>o.id===oid)); // 後者＝本人がもう削除した分
     if(x&&x.body&&there)out.push({id,sha:await sha256(x.id+"\n"+x.number+"\n"+x.body)});
   }
   return out;
@@ -395,9 +469,9 @@ async function syncForms(byHand){
       let redo=false;good.forEach(it=>{const x=known(it);if(x&&x.body!==it.body){x.body=it.body;redo=true;}}); // 前回「反映済み」が届かなかった分
       if(redo&&!fresh.length){await persist();alive();}
       if(fresh.length){
-        const before=JSON.stringify({m:S.members,i:S.intake});
+        const before=JSON.stringify({m:S.members,s:S.staff,k:S.shaken||[],i:S.intake});
         try{fresh.forEach(takeIn);await persist();}
-        catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
+        catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.staff=o.s;S.shaken=o.k;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
         added+=fresh.length;alive();
       }
       const checked=await verifySaved(r.items.map(x=>x.id));alive();
@@ -585,6 +659,9 @@ SCREENS.list=scr=>{
     q.oninput=()=>{s.params.q=q.value;updateList(s);};
     bind(s,{
       open:d=>push("member",{id:d.id}),
+      openStaff:d=>push("staff",{id:d.id}),
+      openShaken:d=>push("shaken",{id:d.id}),
+      shakenList:()=>push("shakenList",{}),
       refs:d=>push("member",{id:d.id,scrollRefs:true}),
       form:d=>push("staffForm",{memberId:d.id}),
       add:()=>push("memberEdit",{id:null}),
@@ -609,9 +686,13 @@ function updateList(scr){
   const all=STATE.members.slice().sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true}));
   const list=q?all.filter(m=>[m.name,m.rep,m.no].some(v=>String(v||"").toLowerCase().includes(q))):all;
   scr.el.querySelector("#cnt").textContent=all.length+"件";
-  const unseen=all.filter(m=>m.unseen).sort((a,b)=>a.unseen.at<b.unseen.at?1:-1);
-  scr.el.querySelector("#news").innerHTML=(unseen.length?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認 ${unseen.length}件</div>${unseen.map(m=>
-    `<button class="newsrow" data-a="open" data-id="${m.id}"><b>${esc(m.name)}</b><span>${esc(m.unseen.form)}・${esc(m.no)}・${esc(jpDate(m.unseen.at))}　›</span></button>`).join("")}</div>`:"")
+  const unseen=all.filter(m=>m.unseen).map(m=>({a:"open",o:m,no:m.no}))
+    .concat(STATE.staff.filter(x=>x.unseen||!x.memberId).map(x=>({a:"openStaff",o:x,no:x.no||"ショップ未設定",at:x.unseen?"":"—"})))
+    .concat(shakens().filter(k=>k.unseen).map(k=>({a:"openShaken",o:k,no:k.result.judge||"車検"})))
+    .sort((a,b)=>((a.o.unseen||{}).at||"")<((b.o.unseen||{}).at||"")?1:-1);
+  scr.el.querySelector("#news").innerHTML=(unseen.length?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認 ${unseen.length}件</div>${unseen.map(u=>
+    `<button class="newsrow" data-a="${u.a}" data-id="${u.o.id}"><b>${esc(u.o.name)}</b><span>${esc(u.o.unseen?u.o.unseen.form:"スタッフ")}・${esc(u.no)}・${esc(u.o.unseen?jpDate(u.o.unseen.at):"ショップにつなぐ")}　›</span></button>`).join("")}</div>`:"")
+    +(shakens().length?`<button class="footlink" style="margin:0 0 12px" data-a="shakenList">車検依頼 ${shakens().length}件</button>`:"")
     +(STATE.link&&STATE.link.on?`<button class="footlink" style="margin:0 0 12px" data-a="sync">${esc(syncNote||"フォームの新着を確認する")}</button>`:"");
   if(!all.length){box.innerHTML='<div class="empty">まだ会員がいません</div>';return;}
   if(!list.length){box.innerHTML='<div class="empty">「'+esc(q)+'」に一致する会員はいません</div>';return;}
@@ -793,16 +874,23 @@ SCREENS.staff=scr=>{
     del:()=>{P.confirmDel=true;render(s);},
     delNo:()=>{P.confirmDel=false;render(s);},
     delYes:async()=>{STATE.staff=STATE.staff.filter(x=>x.id!==s0.id);await persist();pop();},
+    seen:async()=>{delete s0.unseen;await save();},
+    link:async()=>{const id=s.el.querySelector("#shopSel").value,m=findM(id);if(!m)return;s0.memberId=m.id;s0.updatedAt=nowISO();await save();},
     memo:async()=>{const v=s.el.querySelector("#memo").value;s0.memo=((sp.status?"状態："+sp.status+"\n":"")+v).slice(0,5000);s0.updatedAt=nowISO();await persist();P.memoOk=true;render(s);P.memoOk=false;},
   });
+  const shops=STATE.members.filter(isShop).sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true}));
   return`<button class="back" data-a="back">← ${esc(m.name)}に戻る</button>
+  ${s0.unseen?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認</div><div class="sub" style="line-height:1.6;margin-bottom:10px">${esc(s0.unseen.form)}フォームから届きました（${esc(jpDate(s0.unseen.at))}）</div><button class="btn" style="width:100%" data-a="seen">確認済みにする</button></div>`:""}
+  ${!s0.memberId?`<div class="card" style="border-color:var(--red)"><div class="sec">ショップにつなぐ</div><div class="sub" style="line-height:1.6;margin-bottom:10px">フォームのショップ番号・店名から、ショップを見つけられませんでした。</div>
+    <select id="shopSel" class="search" style="margin-bottom:10px">${shops.map(x=>`<option value="${esc(x.id)}">${esc(x.no)} ${esc(x.name)}</option>`).join("")}</select>
+    <button class="btn" style="width:100%" data-a="link">このショップにつなぐ</button></div>`:""}
   <div class="card">
     <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal">${esc(s0.name)}</div>
-      <div class="meta">${esc(s0.no)} ・ ${esc(m.name)}のスタッフ</div></div>
+      <div class="meta">${esc(s0.no||"番号なし")} ・ ${esc(m.name)}のスタッフ</div></div>
       ${sp.status?`<span class="badge" style="--c:${sp.status==="在籍"?"var(--green)":"var(--gray)"};font-size:13px">${esc(sp.status)}</span>`:""}</div>
     ${b.length?`<div class="grid2">${b.join("")}</div>`:""}
     ${s0.phone?drow("電話番号",`<a href="tel:${esc(s0.phone.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(s0.phone)}</a>`,1):""}
-    ${drow("住所",s0.address)}${drow("LINE ID",s0.lineId)}${drow("Instagram",at(s0.insta))}${drow("ポイント",(+s0.points||0)+" pt")}
+    ${drow("住所",s0.address)}${drow("LINE ID",s0.lineId)}${drow("LINE表示名",s0.lineName)}${drow("Instagram",at(s0.insta))}${drow("ポイント",(+s0.points||0)+" pt")}
   </div>
   ${has(c1)?carCard(two?"車両1":"車情報",c1,true):""}
   ${two?carCard("車両2",c2,false):""}
@@ -813,6 +901,64 @@ SCREENS.staff=scr=>{
   ${P.confirmDel?`<div class="confirm">「${esc(s0.name)}」を削除します。元に戻せません。
      <div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
    :`<div class="btnrow"><button class="btn" data-a="edit">編集する</button><button class="btn del" data-a="del">削除する</button></div>`}`;
+};
+
+/* --- 車検依頼（フォームから届いた分） --- */
+const SHST=["新規","連絡済み","対応中","完了","取りやめ"];
+const judgeColor=j=>j==="対象"?"var(--green)":j==="対象外"?"var(--red)":"var(--yellow)";
+SCREENS.shakenList=scr=>{
+  const all=shakens().slice().sort((a,b)=>a.at<b.at?1:-1);
+  scr.after=s=>bind(s,{back:()=>pop(),open:d=>push("shaken",{id:d.id})});
+  return`<button class="back" data-a="back">← 一覧に戻る</button><h1>車検依頼</h1><div class="sub" style="margin-bottom:14px">${all.length}件・新しい順</div>
+  ${all.length?all.map(k=>`<div class="card tap" data-a="open" data-id="${esc(k.id)}"><div class="row1"><div class="title">${esc(k.name)}</div>
+    <span class="badge" style="--c:${judgeColor(k.result.judge)}">${esc(k.result.judge||"判定なし")}</span></div>
+    <div class="meta">${esc(jpDate(k.at))}${k.receipt?" ・ "+esc(k.receipt):""} ・ ${esc(k.status||"新規")}${k.unseen?" ・ 未確認":""}</div></div>`).join(""):'<div class="empty">まだありません</div>'}`;
+};
+SCREENS.shaken=scr=>{
+  const k=shakens().find(x=>x.id===scr.params.id),P=scr.params;
+  if(!k)return`<button class="back" data-a="back">← 戻る</button><div class="empty">この車検依頼は削除されました</div>`;
+  const r=k.result,mt=matchPerson(k);
+  const hitBtn=h=>{const l=personLabel(h);return l?`<button class="newsrow" data-a="${h.kind==="staff"?"openStaff":"openMember"}" data-id="${esc(h.id)}"><b>${esc(l)}</b><span>${esc(h.why.join("・"))}が一致　›</span></button>`:"";};
+  const staffHit=mt.result==="一致"&&mt.hits[0].kind==="staff"?findS(mt.hits[0].id):null;
+  scr.after=s=>bind(s,{
+    back:()=>pop(),
+    seen:async()=>{delete k.unseen;await save();},
+    openMember:d=>push("member",{id:d.id}),
+    openStaff:d=>push("staff",{id:d.id}),
+    status:async()=>{k.status=s.el.querySelector("#st").value;k.updatedAt=nowISO();await save();},
+    carReq:async()=>{if(!staffHit)return;staffHit.car1.status="依頼あり";staffHit.updatedAt=nowISO();await save();},
+    memo:async()=>{k.memo=s.el.querySelector("#memo").value.slice(0,5000);k.updatedAt=nowISO();await persist();P.memoOk=true;render(s);P.memoOk=false;},
+    del:()=>{P.confirmDel=true;render(s);},
+    delNo:()=>{P.confirmDel=false;render(s);},
+    delYes:async()=>{STATE.shaken=shakens().filter(x=>x.id!==k.id);await persist();pop();},
+  });
+  return`<button class="back" data-a="back">← 戻る</button>
+  ${k.unseen?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認</div><div class="sub" style="line-height:1.6;margin-bottom:10px">車検依頼フォームから届きました（${esc(jpDate(k.at))}）</div><button class="btn" style="width:100%" data-a="seen">確認済みにする</button></div>`:""}
+  <div class="card">
+    <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal">${esc(k.name)}</div>
+      <div class="meta">車検依頼${k.receipt?" ・ "+esc(k.receipt):""} ・ ${esc(jpDate(k.at))}</div></div>
+      <span class="badge" style="--c:${judgeColor(r.judge)};font-size:13px">${esc(r.judge||"判定なし")}</span></div>
+    ${k.address?`<div class="grid2"><a class="btn" href="${mapUrl(k.address)}" target="_blank" rel="noopener">${pin} マップ</a></div>`:""}
+    ${k.phone?drow("電話番号",`<a href="tel:${esc(k.phone.replace(/[^\d+]/g,""))}" style="color:#fff;text-decoration:none">${esc(k.phone)}</a>`,1):""}
+    ${drow("住所",k.address)}${drow("走行距離",k.mileage?k.mileage+" km":"")}${drow("判定の理由",r.reason)}
+    ${drow("車名",r.car)}${drow("型式",r.model)}${drow("初年度登録",r.firstReg)}${drow("車検満了日",r.expiry)}${drow("登録番号",r.plate)}${drow("車検証の読み取り",r.ocr)}
+    ${drow("納税",k.taxNetPaid?"ネットで支払い済み（証明書の写真なし）":"")}${drow("その他",k.note)}
+    ${isNotionUrl(r.url)?drow("Notion",`<a href="${esc(r.url)}" target="_blank" rel="noopener">写真・返信文を開く</a>`,1):""}
+  </div>
+  <div class="card"><div class="sec">会員かどうか<small>${esc(mt.result)}</small></div>
+    <div class="sub" style="line-height:1.6;margin-bottom:6px">${mt.result==="一致"?"名前・電話・住所のうち2つ以上が合う人が1人だけいます。":mt.result==="要確認"?"一部だけ合う人がいます。同じ人か確かめてください。":"名前・電話・住所が合う会員・スタッフはいません。"}</div>
+    ${mt.hits.map(hitBtn).join("")}
+    ${staffHit&&staffHit.car1.status!=="依頼あり"?`<button class="btn" style="width:100%;margin-top:10px" data-a="carReq">${esc(staffHit.name)}の車検を「依頼あり」にする</button>`:""}
+  </div>
+  <div class="card"><div class="sec">対応</div>
+    <select id="st" class="search" style="margin-bottom:10px">${SHST.map(x=>`<option${x===(k.status||"新規")?" selected":""}>${x}</option>`).join("")}</select>
+    <button class="btn" style="width:100%" data-a="status">対応状況を保存</button>
+    <textarea class="memo" id="memo" rows="4" maxlength="5000" placeholder="連絡したこと、引き取りの日時など" style="margin-top:12px">${esc(k.memo)}</textarea>
+    <div style="margin-top:12px;display:flex;align-items:center"><button class="btn" style="flex:none;padding:10px 20px" data-a="memo">メモを保存</button>${P.memoOk?'<span class="ok">保存しました</span>':""}</div>
+  </div>
+  ${P.confirmDel?`<div class="confirm">この車検依頼を削除します。元に戻せません（Notionの行は残ります）。
+     <div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
+   :`<div class="btnrow"><button class="btn del" data-a="del">削除する</button></div>`}`;
 };
 
 /* --- 6 スタッフ編集 / 7 登録フォーム --- */
@@ -844,15 +990,15 @@ function staffFromForm(d){
     car2:{model:d.c2model,first:d.c2first,expiry:d.c2expiry,plate:d.c2plate,vin:d.c2vin,status:d.c2status},updatedAt:nowISO()};
 }
 SCREENS.staffEdit=scr=>{
-  const s0=findS(scr.params.id),m=findM(s0.memberId);
+  const s0=findS(scr.params.id),real=findM(s0.memberId),m=real||{name:"未設定",no:""};
   const v=scr.params.draft||s0;
   scr.after=s=>bind(s,{
     cancel:()=>pop(),
     "submit:s":async d=>{
       const o=staffFromForm(d);s.params.draft=Object.assign({},s0,o,{no:d.no});
       if(!o.name||!o.insta){s.params.err="名前とInstagramは必須です";return render(s);}
-      let no=d.no.trim()||nextStaffNo(m);
-      if(STATE.staff.some(x=>x.id!==s0.id&&x.no===no)){s.params.err="スタッフ番号 "+no+" はもう使われています";return render(s);}
+      let no=d.no.trim()||(real?nextStaffNo(m):"");
+      if(no&&STATE.staff.some(x=>x.id!==s0.id&&x.no===no)){s.params.err="スタッフ番号 "+no+" はもう使われています";return render(s);}
       Object.assign(s0,o,{no});await persist();pop();
     },
   });
@@ -939,7 +1085,7 @@ SCREENS.settings=scr=>{
       :`<button class="btn del" style="width:100%;margin-top:10px" data-a="impShow">ファイルから読み込む</button>`}
   </div>
   <div class="card"><div class="sec">フォームの取り込み</div>
-    <div class="sub" style="line-height:1.6;margin-bottom:10px">入会・一般のフォームの内容を、開いたときに受信係からこのiPhoneへ直接取り込みます。保存できたことを確かめてから、受信係の分を消します。</div>
+    <div class="sub" style="line-height:1.6;margin-bottom:10px">入会・一般・スタッフ・車検のフォームの内容を、開いたときに受信係からこのiPhoneへ直接取り込みます（受信係で取り込みをオンにしたフォームだけ）。保存できたことを確かめてから、受信係の分を消します。</div>
     ${STATE.link?`<div class="f"><label>このアプリの照合番号</label><div class="hint" id="appno" style="word-break:break-all;font-family:ui-monospace,monospace;color:#fff"></div>
       <div class="hint">りひとぅんに送ってください。鍵ではないので、見られても取り込みはできません。</div></div>
       <button class="btn" style="width:100%" data-a="noCopy">照合番号をコピー</button>
