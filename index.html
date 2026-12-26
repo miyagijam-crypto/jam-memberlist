@@ -112,6 +112,16 @@ textarea,input,select{font-family:inherit}
 .donebox .sub{font-size:15px;line-height:1.7;animation:rise .4s .85s both}
 .donebox .btn{width:100%;margin-top:22px;animation:rise .4s 1s both}
 .card.back-in{animation:backin 2.4s .35s both}
+/* 動いたログ */
+#logbtn{display:flex;justify-content:space-between;align-items:center;width:100%;color:#fff;font:inherit;text-align:left;cursor:pointer}#logbtn[hidden]{display:none}#logbtn span{color:var(--sub);font-size:13px}
+.live{font-size:12px;color:var(--sub);white-space:nowrap;padding-bottom:5px}.live::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#58c795;margin-right:5px}.live.bad::before{background:var(--red)}
+.lfil{display:flex;gap:7px;margin:14px 0 20px}.lfil button{border:1.5px solid var(--line);border-radius:99px;background:none;padding:7px 14px;font:inherit;font-size:13px;color:var(--sub);cursor:pointer}.lfil .on{background:#fff;border-color:#fff;color:var(--bg);font-weight:700}
+.lhead{display:flex;justify-content:space-between;align-items:baseline;margin:0 0 9px;font-size:15px}.lhead span{font-size:12px;color:var(--sub)}.lhead.day{margin-top:22px}
+.todo{border-color:var(--yellow)}.todo.bad{border-color:var(--red)}.todo .kind{font-size:12px;font-weight:700;color:#ecc94b}.todo.bad .kind{color:#ff8585}
+.todo .ttl{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:3px}.todo .ttl b{font-size:18px;overflow-wrap:anywhere}.todo .ttl span{font-size:14px;font-weight:700;white-space:nowrap}
+.btn.fill{background:var(--accent)}.undo{display:flex;justify-content:space-between;align-items:center;font-size:14px}
+.lcard{padding:3px 15px}.lrow{display:grid;grid-template-columns:44px 11px 1fr;gap:9px;padding:12px 0;border-top:1px solid var(--line)}.lrow:first-child{border:0}
+.lrow time{font-size:13px;color:var(--sub);padding-top:2px}.lrow i{width:11px;height:11px;border-radius:50%;margin-top:6px}.lrow b{display:block;font-size:15px}.lrow small{font-size:12.5px;color:var(--sub);overflow-wrap:anywhere}.lrow em{font-style:normal;color:#ff8585;font-weight:700}
 @keyframes fadein{from{opacity:0}}
 @keyframes draw{from{stroke-dashoffset:302}to{stroke-dashoffset:0}}
 @keyframes rise{from{opacity:0;transform:translateY(10px)}}
@@ -126,7 +136,7 @@ textarea,input,select{font-family:inherit}
 "use strict";
 /* ================= 設定 ================= */
 const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
-const APP_VERSION="2026-12-24-1";      // 更新したら sw.js の VERSION もそろえる
+const APP_VERSION="2026-12-26-1";      // 更新したら sw.js の VERSION もそろえる
 const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
 const PBKDF2_ITER=310000;
 const RELAY_URL="https://script.google.com/macros/s/AKfycbwCmJwuy4q2mLlY-zBnwarV2iA0xN3-4UJYSWHtBm_6YuXNl0BtMv1MvIrR7pjPxaSo/exec"; // フォームと同じ送り先（鍵ではない）
@@ -381,7 +391,7 @@ async function afterUnlock(fresh){
   syncForms();
 }
 function lockNow(){
-  DATA_KEY=null;STATE=null;
+  DATA_KEY=null;STATE=null;LOG=null;logErr="";logAt=0;logSent=null;
   document.getElementById("done")?.remove();document.getElementById("viewer")?.remove();
   stack.forEach(s=>s.el.remove());stack.length=0;freeUrls();
   bootLock();
@@ -406,7 +416,7 @@ async function relay(action,extra){
   try{
     const res=await fetch(META.relayUrl,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({action,key:STATE.link.key,...extra}),signal:c.signal});
     const j=await res.json();
-    if(!j.ok)throw new Error(j.error==="unauthorized"?"このアプリの照合番号が、まだ受信係に登録されていません":"受信係から取り込めませんでした");
+    if(!j.ok)throw new Error(j.error==="unknown_action"?"受信係の更新がまだです":j.error==="unauthorized"?"このアプリの照合番号が、まだ受信係に登録されていません":"受信係から取り込めませんでした");
     return j;
   }catch(e){
     if(e.name==="AbortError"||e instanceof TypeError)throw new Error("受信係につながりませんでした。次に開いたときにやり直します");
@@ -601,7 +611,7 @@ async function syncForms(byHand){
     }
     syncNote="フォームの確認 "+new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})+(added?"・新着"+added+"件":"・新着なし");
   }catch(e){if(STATE===S)syncNote=e.message==="stopped"?"":e.message;}
-  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);if(s.type==="shaken"&&s.fill)s.fill();});}
+  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);if(s.type==="shaken"&&s.fill)s.fill();});loadLog();}
 }
 setInterval(()=>syncForms(),SYNC_MS);
 
@@ -777,6 +787,7 @@ SCREENS.list=scr=>{
       openStaff:d=>push("staff",{id:d.id}),
       openShaken:d=>push("shaken",{id:d.id}),
       shakenList:()=>push("shakenList",{}),
+      log:()=>push("log",{}),
       refs:d=>push("member",{id:d.id,scrollRefs:true}),
       form:d=>push("staffForm",{memberId:d.id}),
       add:()=>push("memberEdit",{id:null}),
@@ -789,6 +800,7 @@ SCREENS.list=scr=>{
     <button class="btn small" data-a="add">＋会員追加</button></div>
     <input class="search" type="search" placeholder="店舗名・代表者で検索" autocomplete="off">
     <div class="legend"><span style="--c:var(--green)">登録：全部登録済</span><span style="--c:var(--red)">代表者のみ</span><span style="--c:var(--yellow)">人数が合わない</span><span style="--c:var(--gray)">未登録</span></div>
+    <button class="card tap" id="logbtn" data-a="log" hidden></button>
     <div id="news"></div>
     <div id="cards"></div>
     <button class="footlink" data-a="settings">設定・バックアップ</button>`;
@@ -797,6 +809,7 @@ const jpDate=s=>{const d=new Date(s);return isNaN(d)?"":d.toLocaleString("ja-JP"
 function updateList(scr){
   const box=scr.el.querySelector("#cards");if(!box||!STATE)return;
   const back=scr.params.back||new Set();scr.params.back=null; // 戻った会員は1回だけ光らせる
+  logButton(scr);
   const q=(scr.params.q||"").trim().toLowerCase();
   const all=STATE.members.slice().sort((a,b)=>sortKey(a).localeCompare(sortKey(b),"ja",{numeric:true}));
   const list=q?all.filter(m=>[m.name,m.rep,m.no].some(v=>String(v||"").toLowerCase().includes(q))):all;
@@ -1278,6 +1291,101 @@ function namesText(){
 async function copy(t){
   try{await navigator.clipboard.writeText(t);}catch(e){const a=document.createElement("textarea");a.value=t;document.body.appendChild(a);a.select();document.execCommand("copy");a.remove();}
 }
+
+/* --- 動いたログ（受信係が自動でしたことの記録と、やること） --- */
+const LOG_MS=10*1000;                // ログの画面を開いている間、見に行く間隔
+let LOG=null,logBusy=false,logErr="",logAt=0,logSent=null; // メモリだけに置く（ロックで消える）
+const LOG_KIND={join:["お店が入会した","g","reg"],staff:["スタッフが登録した","g","reg"],user:["一般の人が登録した","g","reg"],perk:["特典が届いた","g","reg"],
+  shaken:["車検の依頼が届いた","b","car"],photo:["車検の写真を片づけた","b","car"],due:["車検の時期を確認した","y","car"],sent:["車検のお知らせ","y","car"],err:["失敗した","r","err"]};
+const WAIT_FORM={join:"入会",staff:"スタッフ登録",user:"一般登録",shaken:"車検の依頼"};
+const LOG_COLOR={g:"var(--green)",b:"var(--blue)",y:"var(--yellow)",r:"var(--red)"};
+function whoOf(no){ // 名前はこのiPhoneの中から出す（受信係には番号しかない）
+  if(!no)return"";
+  const x=STATE.staff.find(s=>s.no===no)||STATE.members.find(m=>m.no===no)||shakens().find(k=>k.receipt===no);
+  return x?x.name:"";
+}
+const logTodo=()=>LOG?LOG.due.length+LOG.wait.length:0;
+async function loadLog(){
+  if(logBusy||!DATA_KEY||!STATE||!STATE.link||!STATE.link.on||!isRelayUrl(META.relayUrl)||document.hidden)return;
+  logBusy=true;const S=STATE;let changed=false;
+  try{
+    const since=LOG&&LOG.logs.length?Math.max(...LOG.logs.map(x=>x.t))-60000:0; // 1分重ねて、取りこぼしを防ぐ
+    const r=await relay("log.list",{since});
+    if(STATE!==S||!DATA_KEY)return;
+    const map=new Map((LOG?LOG.logs:[]).map(x=>[x.i,x]));
+    r.logs.forEach(x=>map.set(x.i,x));
+    const next={logs:[...map.values()].filter(x=>x.t>Date.now()-30*864e5).sort((a,b)=>b.t-a.t),due:r.due.sort((a,b)=>a.expiry<b.expiry?-1:1),wait:r.wait};
+    changed=!LOG||logErr!==""||JSON.stringify(next)!==JSON.stringify(LOG);
+    LOG=next;logErr="";logAt=Date.now();
+  }catch(e){if(STATE!==S)return;changed=logErr!==e.message;logErr=e.message;}
+  finally{
+    logBusy=false;
+    if(STATE===S&&DATA_KEY)stack.forEach(s=>{if(s.type==="log"){if(changed)fillLog(s);liveLog(s);}if(s.type==="list"&&changed)logButton(s);});
+  }
+}
+function logButton(scr){
+  const b=scr.el.querySelector("#logbtn");if(!b)return;
+  b.hidden=!(STATE.link&&STATE.link.on);const n=logTodo();
+  b.innerHTML=`<b>動いたログ</b><span>${n?`やること ${n}件`:"自動でしたことの記録"}　›</span>`;
+  b.style.borderColor=n?"var(--yellow)":"";
+}
+function liveLog(scr){
+  const el=scr.el.querySelector("#loglive");if(!el)return;
+  el.className="live"+(logErr?" bad":"");
+  el.textContent=logErr?"更新できていません":logAt?"自動で更新中　"+new Date(logAt).toLocaleTimeString("ja-JP",{hour:"numeric",minute:"2-digit"}):"確認しています…";
+}
+const dayKey=t=>new Date(t).toLocaleDateString("sv-SE",{timeZone:"Asia/Tokyo"});
+const daysTo=iso=>Math.round((Date.parse(iso)-Date.parse(dayKey(Date.now())))/864e5);
+function fillLog(scr){
+  const box=scr.el.querySelector("#logbody");if(!box||!STATE)return;
+  const f=scr.params.f||"all";
+  scr.el.querySelectorAll("[data-a=filter]").forEach(b=>b.classList.toggle("on",b.dataset.f===f));
+  if(!LOG){box.innerHTML=`<div class="empty">${esc(logErr||"確認しています…")}</div>`;return;}
+  const due=f==="all"||f==="car"?LOG.due:[],wait=f==="all"||f==="err"?LOG.wait:[],n=due.length+wait.length;
+  let h=logErr?`<div class="card" style="border-color:var(--red)">${esc(logErr)}</div>`:"";
+  if(logSent)h+=`<div class="card undo"><span>「送った」にしました</span><button class="btn small" data-a="undo">元に戻す</button></div>`;
+  if(n){
+    h+=`<div class="lhead"><b>やること　${n}</b><span>終わると下のログに移る</span></div>`;
+    h+=due.map(d=>{const p=d.expiry.split("-"),y=p[0]===dayKey(Date.now()).slice(0,4)?"":p[0]+"年",who=whoOf(d.number),left=daysTo(d.expiry);
+      return`<div class="card todo"><div class="kind">車検の時期</div><div class="ttl"><b>${esc(d.car||"車種の記入なし")}</b><span>${esc(y)}${+p[1]}月${+p[2]}日まで</span></div>
+      <div class="meta">${esc([d.number||"番号なし",who?who+"さん":"",left>0?"あと"+left+"日":"今日まで"].filter(Boolean).join("　"))}</div>${d.line?"":'<div class="meta">LINEのひも付けなし</div>'}
+      <div class="btnrow"><button class="btn fill" data-a="copyDue" data-k="${esc(d.key)}">文をコピー</button><button class="btn" data-a="sent" data-k="${esc(d.key)}">送った</button></div></div>`;}).join("");
+    h+=wait.map(w=>`<div class="card todo bad"><div class="kind">失敗</div><div class="ttl"><b>登録できませんでした</b></div><div class="meta">${esc(WAIT_FORM[w.form]||"フォーム")}　${esc(jpDate(w.at))}</div>
+      <div class="meta">${w.form==="shaken"?"お客さんの送り直しを待っています。1時間たつと自動でやり直します":"アプリを開いている間に、自動でやり直します"}</div></div>`).join("");
+  }
+  const logs=LOG.logs.filter(x=>f==="all"||(LOG_KIND[x.k]||[])[2]===f||(f==="reg"&&!LOG_KIND[x.k]));
+  const days=new Map();logs.forEach(x=>{const d=dayKey(x.t);if(!days.has(d))days.set(d,[]);days.get(d).push(x);});
+  const today=dayKey(Date.now()),yest=dayKey(Date.now()-864e5);
+  days.forEach((list,d)=>{
+    const full=new Date(d+"T00:00:00+09:00").toLocaleDateString("ja-JP",{timeZone:"Asia/Tokyo",month:"long",day:"numeric",weekday:"short"}).replace(/\((.)\)/,"（$1）");
+    h+=`<div class="lhead day"><b>${d===today?"今日":d===yest?"昨日":esc(full)}</b><span>${d===today||d===yest?esc(full)+"　":""}${list.length}件</span></div><div class="card lcard">`+list.map(x=>{
+      const k=LOG_KIND[x.k]||["動いた","g"],who=whoOf(x.n);
+      return`<div class="lrow"><time>${esc(new Date(x.t).toLocaleTimeString("ja-JP",{timeZone:"Asia/Tokyo",hour:"numeric",minute:"2-digit"}))}</time><i style="background:${x.w?"var(--red)":LOG_COLOR[k[1]]}"></i><div><b>${x.z?"【テスト】":""}${esc(k[0])}</b>
+        <small>${esc([x.n,who,x.x].filter(Boolean).join("　"))}${x.w?'　<em>要確認</em>':""}</small></div></div>`;}).join("")+"</div>";
+  });
+  if(!n&&!logs.length)h+='<div class="empty">まだ記録がありません</div>';
+  box.innerHTML=h;
+}
+SCREENS.log=scr=>{
+  scr.after=s=>{
+    const mark=async(k,undo,b)=>{
+      if(b){b.disabled=true;b.textContent=undo?"戻しています…":"記録しています…";}
+      try{await relay("due.sent",{due:k,undo:!!undo});if(!DATA_KEY)return;logSent=undo?null:k;if(LOG&&!undo)LOG.due=LOG.due.filter(d=>d.key!==k);logErr="";fillLog(s);while(logBusy)await new Promise(r=>setTimeout(r,100));await loadLog();}
+      catch(e){if(!DATA_KEY)return;logErr=e.message;fillLog(s);liveLog(s);}
+    };
+    bind(s,{
+      back:()=>{logSent=null;pop();},
+      filter:d=>{s.params.f=d.f;fillLog(s);},
+      copyDue:async(d,b)=>{const x=LOG.due.find(y=>y.key===d.k);if(!x)return;await copy(x.text);b.textContent="コピーしました";setTimeout(()=>{if(b.isConnected)b.textContent="文をコピー";},2000);},
+      sent:(d,b)=>mark(d.k,false,b),
+      undo:(d,b)=>mark(logSent,true,b),
+    });
+    fillLog(s);liveLog(s);loadLog();
+  };
+  return`<button class="back" data-a="back">← 一覧に戻る</button><div class="head"><h1>動いたログ</h1><div class="live" id="loglive"></div></div>
+  <div class="lfil">${[["all","すべて"],["reg","登録"],["car","車検"],["err","失敗"]].map(([f,l])=>`<button data-a="filter" data-f="${f}">${l}</button>`).join("")}</div><div id="logbody"></div>`;
+};
+setInterval(()=>{const t=stack[stack.length-1];if(t&&t.type==="log")loadLog();},LOG_MS);
 
 /* ================= 起動 ================= */
 if(!window.crypto||!crypto.subtle){document.body.innerHTML='<div style="padding:40px;color:#fff">このページは https で開いてください。</div>';}
