@@ -136,7 +136,7 @@ textarea,input,select{font-family:inherit}
 "use strict";
 /* ================= 設定 ================= */
 const STORE_META="jamml_meta_v1", STORE_DATA="jamml_data_v1";
-const APP_VERSION="2026-12-26-1";      // 更新したら sw.js の VERSION もそろえる
+const APP_VERSION="2026-12-26-2";      // 更新したら sw.js の VERSION もそろえる
 const AUTOLOCK_MS=60*1000;           // 裏に回って1分でロック
 const PBKDF2_ITER=310000;
 const RELAY_URL="https://script.google.com/macros/s/AKfycbwCmJwuy4q2mLlY-zBnwarV2iA0xN3-4UJYSWHtBm_6YuXNl0BtMv1MvIrR7pjPxaSo/exec"; // フォームと同じ送り先（鍵ではない）
@@ -213,12 +213,12 @@ async function sweepPhotos(){
   if(!STATE)return;
   const keys=await photoTx("readonly",o=>o.getAllKeys());
   if(!STATE)return;
-  const live=new Set(shakens().filter(k=>!k.photosDeletedAt).map(k=>k.id)),gone=keys.filter(k=>!live.has(k.split("/")[0]));
+  const live=new Set(picOwners(STATE).filter(k=>!k.photosDeletedAt).map(k=>k.id)),gone=keys.filter(k=>!live.has(k.split("/")[0]));
   if(gone.length)await photoTx("readwrite",o=>{gone.forEach(k=>o.delete(k));});
 }
 const cleanPhotos=a=>(Array.isArray(a)?a:[]).filter(p=>p&&/^[\w-]+$/.test(p.key)).map(p=>({key:p.key,label:String(p.label||"写真"),type:/^image\/(jpeg|png|webp|gif|heic)$/.test(p.type)?p.type:"application/octet-stream",size:+p.size||0,sha:String(p.sha||""),...(p.missing?{missing:true}:{})}));
 const mb=n=>n<1048576?Math.max(1,Math.round(n/1024))+"KB":(n/1048576).toFixed(1)+"MB";
-const photoTotal=()=>{const a=shakens().filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos||[]).filter(p=>!p.missing);return{n:a.length,size:a.reduce((x,p)=>x+p.size,0)};};
+const photoTotal=()=>{const a=picOwners(STATE).filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos||[]).filter(p=>!p.missing);return{n:a.length,size:a.reduce((x,p)=>x+p.size,0)};};
 
 /* --- 書き出し・読み込み（暗号化したまま1つのファイルにする。開くにはパスコードが必要） --- */
 const BACKUP_APP="jam-memberlist";
@@ -229,7 +229,7 @@ async function makeBackup(pass,withPhotos){
   const head=JSON.stringify({app:BACKUP_APP,v:1,createdAt:nowISO(),salt:b64(salt),...box});
   if(!withPhotos)return{parts:[head],lost:0};
   const parts=[head.slice(0,-1)+',"photos":['];let n=0,lost=0; // 写真も1枚ずつ、書き出し用のパスコードで暗号化し直す
-  for(const k of (S.shaken||[]))for(const p of (k.photosDeletedAt?[]:k.photos||[])){
+  for(const k of picOwners(S))for(const p of (k.photosDeletedAt?[]:k.photos||[])){
     if(p.missing)continue;
     const bytes=await getPhoto(dk,k.id,p.key);if(!bytes){lost++;continue;}
     parts.push((n++?",":"")+JSON.stringify({id:photoKey(k.id,p.key),...await aesEnc(bk,bytes)}));
@@ -247,7 +247,7 @@ async function openBackup(text,pass){
 }
 // バックアップの写真を、このiPhoneの鍵で暗号化し直して入れる。会員データを置き換える前に行う
 async function restorePhotos(b){
-  const dk=DATA_KEY,want=new Set(b.d.shaken.filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos.map(p=>photoKey(k.id,p.key))));
+  const dk=DATA_KEY,want=new Set(picOwners(b.d).filter(k=>!k.photosDeletedAt).flatMap(k=>k.photos.map(p=>photoKey(k.id,p.key))));
   for(const x of b.photos){
     if(!x||!want.has(x.id))continue;
     const i=x.id.lastIndexOf("/");let bytes;
@@ -264,7 +264,8 @@ function cleanState(d){
   const staff=(d.staff||[]).map(x=>{const s=base(x);str(s,["no","name","memberId","phone","insta","memo"]);s.car1=Object.assign({},s.car1);s.car2=Object.assign({},s.car2);return s;});
   const referrals=(d.referrals||[]).map(x=>{const r=base(x);str(r,["to","memberId"]);return r;});
   const shaken=(d.shaken||[]).map(x=>{const k=base(x);str(k,["name","receipt"]);k.result=Object.assign({},k.result);k.photos=cleanPhotos(k.photos);return k;});
-  return {members,staff,referrals,shaken,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
+  const perks=(d.perks||[]).map(x=>{const k=base(x);str(k,["name","shopNo","shopName","comment","tags","state","start","end","replaceName","formId","receipt","kind"]);k.issues=(Array.isArray(k.issues)?k.issues:[]).map(String);k.url=isNotionUrl(k.url)?k.url:"";k.photos=cleanPhotos(k.photos);return k;});
+  return {members,staff,referrals,shaken,perks,intake:Array.isArray(d.intake)?d.intake.filter(x=>x&&x.id):[]};
 }
 // 戻せたことを知らせる。back＝読み込む前には無かった会員のid
 function showRestored(d,back){
@@ -391,7 +392,7 @@ async function afterUnlock(fresh){
   syncForms();
 }
 function lockNow(){
-  DATA_KEY=null;STATE=null;LOG=null;logErr="";logAt=0;logSent=null;
+  DATA_KEY=null;STATE=null;perkCounts=null;LOG=null;logErr="";logAt=0;logSent=null;
   document.getElementById("done")?.remove();document.getElementById("viewer")?.remove();
   stack.forEach(s=>s.el.remove());stack.length=0;freeUrls();
   bootLock();
@@ -447,6 +448,7 @@ function takeIn(it){
   const form=JSON.parse(it.body).form;
   if(form==="staff")return takeInStaff(it);
   if(form==="shaken")return takeInShaken(it);
+  if(form==="perk")return takeInPerk(it);
   return takeInMember(it);
 }
 function takeInMember(it){
@@ -533,13 +535,13 @@ async function verifySaved(ids){
   const d=await loadState(),out=[];
   for(const id of ids){
     const x=(d.intake||[]).find(y=>y.id===id);
-    const [list,oid]=!x?[]:x.staffId?["staff",x.staffId]:x.shakenId?["shaken",x.shakenId]:["members",x.memberId];
+    const [list,oid]=!x?[]:x.staffId?["staff",x.staffId]:x.shakenId?["shaken",x.shakenId]:x.perkId?["perks",x.perkId]:["members",x.memberId];
     const there=x&&((d[list]||[]).some(o=>o.id===oid)||!(STATE[list]||[]).some(o=>o.id===oid)); // 後者＝本人がもう削除した分
     if(!x||!x.body||!there)continue;
     const o={id,sha:await sha256(x.id+"\n"+x.number+"\n"+x.body)};
-    if(x.shakenId){ // 写真も、保存したものを開き直して照合する
-      const k=(d.shaken||[]).find(y=>y.id===x.shakenId),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
-      if(!k||!(STATE.shaken||[]).some(y=>y.id===k.id))o.discard=true;
+    if(x.shakenId||x.perkId){ // 写真も、保存したものを開き直して照合する
+      const k=picOwners(d).find(y=>y.id===oid),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
+      if(!k||!picOwners(STATE).some(y=>y.id===k.id))o.discard=true;
       else if(list.length){
         o.photos={};o.missing=[];let all=true;
         for(const p of list){
@@ -559,10 +561,10 @@ async function verifySaved(ids){
 async function pullPhotos(S,items,alive){
   let left=0,dirty=false;const dk=DATA_KEY;
   for(const it of items){
-    const x=S.intake.find(y=>y.id===it.id);if(!x||!x.body||!x.shakenId)continue;
-    const k=(S.shaken||[]).find(y=>y.id===x.shakenId),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
+    const x=S.intake.find(y=>y.id===it.id);if(!x||!x.body||!(x.shakenId||x.perkId))continue;
+    const k=picOwners(S).find(y=>y.id===(x.shakenId||x.perkId)),list=cleanPhotos((JSON.parse(x.body).result||{}).photos);
     if(!k||!list.length)continue;
-    if(!(k.photos||[]).length){k.photos=list;k.result.vin=k.result.vin||String((JSON.parse(x.body).result||{}).vin||"");dirty=true;} // 前のバージョンのアプリが内容だけ取り込んだ分
+    if(!(k.photos||[]).length){k.photos=list;if(k.result)k.result.vin=k.result.vin||String((JSON.parse(x.body).result||{}).vin||"");dirty=true;} // 前のバージョンのアプリが内容だけ取り込んだ分
     for(const p of k.photos){
       if(p.missing)continue;
       try{
@@ -571,7 +573,7 @@ async function pullPhotos(S,items,alive){
         const r=await relay("photo.get",{id:it.id,photo:p.key});alive();
         if(r.missing){p.missing=true;dirty=true;continue;}
         const bytes=unb64(r.data);if(await sha256b(bytes)!==p.sha)throw new Error("photo");
-        alive();if(!(S.shaken||[]).includes(k))break; // 取り込みの途中で本人が削除した
+        alive();if(!picOwners(S).includes(k))break; // 取り込みの途中で本人が削除した
         await putPhoto(dk,k.id,p.key,bytes);
       }catch(e){if(e.message==="stopped")throw e;left++;}
     }
@@ -586,15 +588,15 @@ async function syncForms(byHand){
   try{
     S.intake=S.intake||[];
     for(let more=true,round=0;more&&round<20;round++){
-      const r=await relay("inbox.list");alive();
+      const r=await relay("inbox.list",{can:["perk"]});alive();
       const good=r.items.filter(it=>it.id&&it.number&&it.body),known=it=>S.intake.find(x=>x.id===it.id);
       const fresh=good.filter(it=>!known(it));
       let redo=false;good.forEach(it=>{const x=known(it);if(x&&x.body!==it.body){x.body=it.body;redo=true;}}); // 前回「反映済み」が届かなかった分
       if(redo&&!fresh.length){await persist();alive();}
       if(fresh.length){
-        const before=JSON.stringify({m:S.members,s:S.staff,k:S.shaken||[],i:S.intake});
+        const before=JSON.stringify({m:S.members,s:S.staff,k:S.shaken||[],p:S.perks||[],i:S.intake});
         try{fresh.forEach(takeIn);await persist();}
-        catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.staff=o.s;S.shaken=o.k;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
+        catch(e){if(STATE===S){const o=JSON.parse(before);S.members=o.m;S.staff=o.s;S.shaken=o.k;S.perks=o.p;S.intake=o.i;}throw new Error("iPhoneに保存できませんでした。受信係に残っています");}
         added+=fresh.length;alive();
       }
       const noPhoto=await pullPhotos(S,r.items,alive);alive();
@@ -611,7 +613,7 @@ async function syncForms(byHand){
     }
     syncNote="フォームの確認 "+new Date().toLocaleTimeString("ja-JP",{hour:"2-digit",minute:"2-digit"})+(added?"・新着"+added+"件":"・新着なし");
   }catch(e){if(STATE===S)syncNote=e.message==="stopped"?"":e.message;}
-  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);if(s.type==="shaken"&&s.fill)s.fill();});loadLog();}
+  finally{syncing=false;if(STATE&&STATE!==S)setTimeout(syncForms,0);if(STATE===S)stack.forEach(s=>{if(s.type==="list")updateList(s);if((s.type==="shaken"||s.type==="perk")&&s.fill)s.fill();});loadLog();}
 }
 setInterval(()=>syncForms(),SYNC_MS);
 
@@ -787,6 +789,8 @@ SCREENS.list=scr=>{
       openStaff:d=>push("staff",{id:d.id}),
       openShaken:d=>push("shaken",{id:d.id}),
       shakenList:()=>push("shakenList",{}),
+      openPerk:d=>push("perk",{id:d.id}),
+      perkList:()=>push("perkList",{}),
       log:()=>push("log",{}),
       refs:d=>push("member",{id:d.id,scrollRefs:true}),
       form:d=>push("staffForm",{memberId:d.id}),
@@ -817,10 +821,12 @@ function updateList(scr){
   const unseen=all.filter(m=>m.unseen).map(m=>({a:"open",o:m,no:m.no}))
     .concat(STATE.staff.filter(x=>x.unseen||!x.memberId).map(x=>({a:"openStaff",o:x,no:x.no||"ショップ未設定",at:x.unseen?"":"—"})))
     .concat(shakens().filter(k=>k.unseen).map(k=>({a:"openShaken",o:k,no:k.result.judge||"車検"})))
+    .concat(perks().filter(k=>k.unseen).map(k=>({a:"openPerk",o:k,no:perkState(k)})))
     .sort((a,b)=>((a.o.unseen||{}).at||"")<((b.o.unseen||{}).at||"")?1:-1);
   scr.el.querySelector("#news").innerHTML=(unseen.length?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認 ${unseen.length}件</div>${unseen.map(u=>
     `<button class="newsrow" data-a="${u.a}" data-id="${u.o.id}"><b>${esc(u.o.name)}</b><span>${esc(u.o.unseen?u.o.unseen.form:"スタッフ")}・${esc(u.no)}・${esc(u.o.unseen?jpDate(u.o.unseen.at):"ショップにつなぐ")}　›</span></button>`).join("")}</div>`:"")
     +(shakens().length?`<button class="footlink" style="margin:0 0 12px" data-a="shakenList">車検依頼 ${shakens().length}件</button>`:"")
+    +(perks().length?`<button class="footlink" style="margin:0 0 12px" data-a="perkList">特典 ${perks().length}件</button>`:"")
     +(STATE.link&&STATE.link.on?`<button class="footlink" style="margin:0 0 12px" data-a="sync">${esc(syncNote||"フォームの新着を確認する")}</button>`:"");
   if(!all.length){box.innerHTML='<div class="empty">まだ会員がいません</div>';return;}
   if(!list.length){box.innerHTML='<div class="empty">「'+esc(q)+'」に一致する会員はいません</div>';return;}
@@ -1252,7 +1258,7 @@ SCREENS.settings=scr=>{
     <div class="sub" style="line-height:1.6;margin-bottom:10px">名前などはiPhone内だけにあります。ときどき全データを書き出して、「ファイル」に保存してください。ファイルは暗号化されていて、パスコードがないと開けません。名前表は暗号化されないので、ロックしたメモにだけ貼ってください。</div>
     <button class="btn" style="width:100%" data-a="names">名前表をコピー</button>
     ${P.exp?`<div class="f" style="margin-top:14px"><label>今のパスコード</label><input id="xp" type="password" inputmode="numeric" maxlength="12" autocomplete="off"><div class="hint">読み込むときも、このパスコードが必要です。</div></div>
-      ${photoTotal().n?`<label style="display:flex;align-items:center;gap:10px;font-size:15px;margin-bottom:6px"><input id="xph" type="checkbox" checked style="width:22px;height:22px;flex:none">車検の写真も入れる（${photoTotal().n}枚・約${mb(photoTotal().size*1.4)}）</label>
+      ${photoTotal().n?`<label style="display:flex;align-items:center;gap:10px;font-size:15px;margin-bottom:6px"><input id="xph" type="checkbox" checked style="width:22px;height:22px;flex:none">写真も入れる（${photoTotal().n}枚・約${mb(photoTotal().size*1.4)}）</label>
       <div class="hint">写真はこのiPhoneにしかありません。大きすぎて書き出せないときは、終わった依頼の写真を消してください。</div>`:""}
       <div class="btnrow"><button class="btn" data-a="expDo">書き出す</button><button class="btn del" data-a="boxNo">やめる</button></div>`
       :`<button class="btn" style="width:100%;margin-top:10px" data-a="expShow">全データをファイルに書き出す</button>`}
@@ -1296,12 +1302,12 @@ async function copy(t){
 const LOG_MS=10*1000;                // ログの画面を開いている間、見に行く間隔
 let LOG=null,logBusy=false,logErr="",logAt=0,logSent=null; // メモリだけに置く（ロックで消える）
 const LOG_KIND={join:["お店が入会した","g","reg"],staff:["スタッフが登録した","g","reg"],user:["一般の人が登録した","g","reg"],perk:["特典が届いた","g","reg"],
-  shaken:["車検の依頼が届いた","b","car"],photo:["車検の写真を片づけた","b","car"],due:["車検の時期を確認した","y","car"],sent:["車検のお知らせ","y","car"],err:["失敗した","r","err"]};
-const WAIT_FORM={join:"入会",staff:"スタッフ登録",user:"一般登録",shaken:"車検の依頼"};
+  shaken:["車検の依頼が届いた","b","car"],perkset:["特典","g","reg"],photo:["写真を片づけた","b","car"],due:["車検の時期を確認した","y","car"],sent:["車検のお知らせ","y","car"],err:["失敗した","r","err"]};
+const WAIT_FORM={join:"入会",staff:"スタッフ登録",user:"一般登録",shaken:"車検の依頼",perk:"特典"};
 const LOG_COLOR={g:"var(--green)",b:"var(--blue)",y:"var(--yellow)",r:"var(--red)"};
 function whoOf(no){ // 名前はこのiPhoneの中から出す（受信係には番号しかない）
   if(!no)return"";
-  const x=STATE.staff.find(s=>s.no===no)||STATE.members.find(m=>m.no===no)||shakens().find(k=>k.receipt===no);
+  const x=STATE.staff.find(s=>s.no===no)||STATE.members.find(m=>m.no===no)||shakens().find(k=>k.receipt===no)||perks().find(k=>k.receipt===no);
   return x?x.name:"";
 }
 const logTodo=()=>LOG?LOG.due.length+LOG.wait.length:0;
@@ -1351,7 +1357,7 @@ function fillLog(scr){
       <div class="meta">${esc([d.number||"番号なし",who?who+"さん":"",left>0?"あと"+left+"日":"今日まで"].filter(Boolean).join("　"))}</div>${d.line?"":'<div class="meta">LINEのひも付けなし</div>'}
       <div class="btnrow"><button class="btn fill" data-a="copyDue" data-k="${esc(d.key)}">文をコピー</button><button class="btn" data-a="sent" data-k="${esc(d.key)}">送った</button></div></div>`;}).join("");
     h+=wait.map(w=>`<div class="card todo bad"><div class="kind">失敗</div><div class="ttl"><b>登録できませんでした</b></div><div class="meta">${esc(WAIT_FORM[w.form]||"フォーム")}　${esc(jpDate(w.at))}</div>
-      <div class="meta">${w.form==="shaken"?"お客さんの送り直しを待っています。1時間たつと自動でやり直します":"アプリを開いている間に、自動でやり直します"}</div></div>`).join("");
+      <div class="meta">${w.form==="shaken"||w.form==="perk"?"送り直しを待っています。1時間たつと自動でやり直します":"アプリを開いている間に、自動でやり直します"}</div></div>`).join("");
   }
   const logs=LOG.logs.filter(x=>f==="all"||(LOG_KIND[x.k]||[])[2]===f||(f==="reg"&&!LOG_KIND[x.k]));
   const days=new Map();logs.forEach(x=>{const d=dayKey(x.t);if(!days.has(d))days.set(d,[]);days.get(d).push(x);});
@@ -1386,6 +1392,91 @@ SCREENS.log=scr=>{
   <div class="lfil">${[["all","すべて"],["reg","登録"],["car","車検"],["err","失敗"]].map(([f,l])=>`<button data-a="filter" data-f="${f}">${l}</button>`).join("")}</div><div id="logbody"></div>`;
 };
 setInterval(()=>{const t=stack[stack.length-1];if(t&&t.type==="log")loadLog();},LOG_MS);
+
+/* --- 特典（お店がフォームで出したもの。内容と写真はこのiPhoneの中） --- */
+const perks=()=>STATE.perks||(STATE.perks=[]);
+const picOwners=s=>(s.shaken||[]).concat(s.perks||[]); // 写真を持つもの（車検依頼と特典）
+let perkCounts=null; // {month,counts}。メモリだけ
+function takeInPerk(it){
+  const b=JSON.parse(it.body),r=b.result||{},t=nowISO();
+  const k={id:uid(),formId:it.id,receipt:/^T-/.test(it.number)?it.number:"",kind:r.kind==="使った"?"使った":"出した",name:(b.test?"【テスト】":"")+(b.perk||"（特典名なし）"),
+    comment:b.comment||"",tags:b.tags||"",igOk:/^(true|1|はい|同意)/.test(b.igOk||""),shopNo:r.shopNo||"",shopName:r.shopName||b.shopName||"",state:r.state||"",lineOk:r.lineOk===true,start:r.start||"",end:r.end||"",replaceName:b.replacePerk||"",
+    issues:(Array.isArray(r.issues)?r.issues:[]).map(String),url:isNotionUrl(r.url)?r.url:"",photos:cleanPhotos(r.photos),at:it.at||t,createdAt:it.at||t,updatedAt:t};
+  k.unseen={form:"特典",at:k.at};
+  perks().push(k);
+  STATE.intake.push({id:it.id,number:it.number,body:it.body,perkId:k.id,at:it.at||t});
+}
+const perkShop=k=>STATE.members.find(m=>k.shopNo&&m.no===k.shopNo);
+const perkShopName=k=>{const m=perkShop(k);return m?m.name:k.shopName||"お店がわかりません";};
+const perkState=k=>k.kind==="使った"?"使った":k.state==="継続中"&&k.end&&k.end<dayKey(Date.now())?"終了":k.state||"確認待ち";
+const PERK_COLOR={"継続中":"var(--green)","確認待ち":"var(--yellow)","終了":"var(--gray)","使った":"var(--blue)"};
+const ymdJp=s=>{const p=String(s||"").split("-");return p.length===3?+p[0]+"年"+ +p[1]+"月"+ +p[2]+"日":"";};
+function perkText(k){
+  const m=perkShop(k),ig=m&&m.insta?"@"+m.insta.replace(/^@/,""):"";
+  return["【.Jam 会員特典】"+k.name.replace(/^【テスト】/,""),[perkShopName(k).replace(/^【テスト】/,""),ig].filter(Boolean).join(" "),k.comment?"\n"+k.comment:"",k.tags?"\n"+k.tags:""].filter(Boolean).join("\n");
+}
+SCREENS.perkList=scr=>{
+  const rank={"確認待ち":0,"継続中":1,"使った":2,"終了":3},all=perks().slice().sort((a,b)=>rank[perkState(a)]-rank[perkState(b)]||(a.at<b.at?1:-1));
+  scr.after=s=>{
+    const show=()=>{const el=s.el.querySelector("#perkcnt");if(!el)return;
+      const e=perkCounts?Object.entries(perkCounts.counts).sort((a,b)=>b[1]-a[1]):[];
+      el.innerHTML=!perkCounts?esc(s.params.err||"確認しています…"):e.length?e.map(([no,n])=>{const m=STATE.members.find(x=>x.no===no);return`<div class="row1" style="padding:7px 0"><span>${esc(m?m.name:no)}</span><b>${+n}回</b></div>`;}).join(""):"まだ使われていません";};
+    bind(s,{back:()=>pop(),open:d=>push("perk",{id:d.id})});show();
+    if(STATE.link&&STATE.link.on&&!s.params.asked){s.params.asked=true;const S=STATE;relay("perk.count",{}).then(r=>{if(STATE!==S||!DATA_KEY)return;perkCounts={month:r.month,counts:r.counts||{}};show();}).catch(e=>{if(STATE!==S||!DATA_KEY)return;s.params.err=e.message;show();});}
+  };
+  return`<button class="back" data-a="back">← 一覧に戻る</button><h1>特典</h1><div class="sub" style="margin-bottom:14px">${all.length}件</div>
+  <div class="card"><div class="sec">今月使われた回数<small>冊子のQRを読んだ回数</small></div><div id="perkcnt"></div></div>
+  ${all.length?all.map(k=>{const st=perkState(k);return`<div class="card tap" data-a="open" data-id="${esc(k.id)}"><div class="row1"><div class="title">${esc(k.name)}</div><span class="badge" style="--c:${PERK_COLOR[st]}">${esc(st)}</span></div>
+    <div class="meta">${esc(perkShopName(k))}${k.unseen?" ・ 未確認":""}</div></div>`;}).join(""):'<div class="empty">まだありません</div>'}`;
+};
+SCREENS.perk=scr=>{
+  const k=perks().find(x=>x.id===scr.params.id),P=scr.params;
+  if(!k)return`<button class="back" data-a="back">← 戻る</button><div class="empty">この特典は削除されました</div>`;
+  const st=perkState(k),pics=k.photosDeletedAt?[]:k.photos||[],waiting=()=>(STATE.intake||[]).some(x=>x.perkId===k.id&&x.body),m=perkShop(k);
+  scr.after=s=>{
+    s.fill=()=>{const n=perks().find(x=>x.id===k.id);if(n&&!n.photosDeletedAt&&(n.photos||[]).length)return s.el.querySelector("#photos")?fillPhotos(s,n):undefined;};s.fill();
+    const set=async to=>{
+      if(P.busy)return;P.busy=to;P.err="";P.confirmEnd=false;render(s);const S=STATE;
+      try{
+        const r=await relay("perk.set",{id:k.formId,to});if(STATE!==S||!DATA_KEY)return;
+        if(!r.done)throw new Error(r.reason||"できませんでした");
+        const today=dayKey(Date.now());
+        if(to==="ok"&&k.replaceName&&!r.warn)perks().forEach(x=>{if(x!==k&&x.kind==="出した"&&x.shopNo===k.shopNo&&x.state==="継続中"&&x.name.replace(/^【テスト】/,"")===k.replaceName){x.state="終了";x.end=today;}});
+        if(to==="end"&&k.state!=="終了")k.end=today;
+        k.state=r.state;if(to==="ok")k.start=today;delete k.unseen;k.updatedAt=nowISO();P.err=r.warn||"";
+      }catch(e){if(STATE!==S||!DATA_KEY)return;P.err=e.message;}
+      P.busy="";await save();
+    };
+    bind(s,{
+      back:()=>pop(),seen:async()=>{delete k.unseen;await save();},
+      ok:()=>set("ok"),end:()=>{P.confirmEnd=true;render(s);},endNo:()=>{P.confirmEnd=false;render(s);},endYes:()=>set("end"),
+      openMember:()=>push("member",{id:m.id}),
+      photo:d=>showPhoto(s.files[+d.i],d.u,d.l),sendAll:()=>{if(s.files&&s.files.length)sharePhotos(s.files);},
+      copyText:async(d,b)=>{await copy(perkText(k));b.textContent="コピーしました";setTimeout(()=>{if(b.isConnected)b.textContent="投稿の文をコピー";},2000);},
+      del:()=>{P.confirmDel=true;render(s);},delNo:()=>{P.confirmDel=false;render(s);},
+      delYes:async()=>{if(waiting()){P.err="まだ取り込みの途中です。終わってから消してください";P.confirmDel=false;render(s);return;}STATE.perks=perks().filter(x=>x.id!==k.id);await persist();await dropPhotos(k.id).catch(()=>{});pop();},
+    });
+  };
+  const give=k.kind==="出した";
+  return`<button class="back" data-a="back">← 戻る</button>
+  ${give&&st==="確認待ち"?`<div class="card" style="border-color:var(--yellow)"><div class="sec">お店から投稿の依頼が届きました</div><div class="sub" style="line-height:1.6;margin-bottom:10px">${k.lineOk?"":"お店の人が送ったものか、LINEで確かめられていません。<br>"}OKにすると、お客さんの画面の特典が更新されます。${k.replaceName?"<br>「"+esc(k.replaceName)+"」は終わります。":""}<br>Instagramの写真と文は、下にあります。</div><button class="btn fill" style="width:100%" data-a="ok"${P.busy?" disabled":""}>${P.busy==="ok"?"更新しています…":"OK・特典を更新する"}</button></div>`
+   :k.unseen?`<div class="card" style="border-color:var(--red)"><div class="sec">未確認</div><div class="sub" style="line-height:1.6;margin-bottom:10px">特典フォームから届きました（${esc(jpDate(k.at))}）</div><button class="btn" style="width:100%" data-a="seen">確認済みにする</button></div>`:""}
+  ${P.err?`<div class="card" style="border-color:var(--red)">${esc(P.err)}</div>`:""}
+  <div class="card">
+    <div class="row1"><div style="min-width:0"><div class="title" style="font-size:22px;white-space:normal;overflow-wrap:anywhere">${esc(k.name)}</div><div class="meta">${esc(jpDate(k.at))}${k.receipt?" ・ "+esc(k.receipt):""}</div></div>
+      <span class="badge" style="--c:${PERK_COLOR[st]};font-size:13px">${esc(st)}</span></div>
+    ${drow("お店",perkShopName(k)+(k.shopNo?"（"+k.shopNo+"）":""))}${give&&k.start?drow("出した日",ymdJp(k.start)+(k.end?"（"+ymdJp(k.end)+"に終了）":"")):""}${drow("入れ替える特典",k.replaceName)}${drow("ひとこと",k.comment)}${drow("タグ",k.tags)}${drow("要確認",k.issues.join("／"))}
+    ${k.url?drow("Notion",`<a href="${esc(k.url)}" target="_blank" rel="noopener">開く</a>`,1):""}
+    ${m?`<button class="btn" style="width:100%;margin-top:12px" data-a="openMember">お店のページを開く</button>`:""}
+  </div>
+  ${pics.length||give?`<div class="card"><div class="sec">Instagramの投稿${pics.length?`<small>写真${pics.length}枚・このiPhoneの中だけ</small>`:""}</div>
+    ${pics.length?`<div class="photos" id="photos"></div><button class="btn" style="width:100%;margin-top:12px" data-a="sendAll" disabled>写真をまとめて送る・保存する</button>`:""}
+    <div class="sub" style="white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;margin:12px 0">${esc(perkText(k))}</div><button class="btn" style="width:100%" data-a="copyText">投稿の文をコピー</button></div>`:""}
+  ${give&&st==="継続中"?P.confirmEnd?`<div class="confirm">この特典を今日で終わらせます。お客さんの画面から消え、元に戻せません。<div class="btnrow"><button class="btn danger" data-a="endYes">終わらせる</button><button class="btn del" data-a="endNo">やめる</button></div></div>`
+    :`<div class="btnrow"><button class="btn" data-a="end"${P.busy?" disabled":""}>${P.busy==="end"?"終わらせています…":"この特典を終わらせる"}</button></div>`:""}
+  ${P.confirmDel?`<div class="confirm">このiPhoneから、この特典の記録${pics.length?"と写真"+pics.length+"枚":""}を消します。元に戻せません。${st==="継続中"?"お客さんの画面からは消えません。":""}<div class="btnrow"><button class="btn danger" data-a="delYes">本当に削除する</button><button class="btn del" data-a="delNo">やめる</button></div></div>`
+    :`<div class="btnrow"><button class="btn del" data-a="del">削除する</button></div>`}`;
+};
 
 /* ================= 起動 ================= */
 if(!window.crypto||!crypto.subtle){document.body.innerHTML='<div style="padding:40px;color:#fff">このページは https で開いてください。</div>';}
